@@ -263,6 +263,9 @@ progressbar.update-progress progress {
 
 /* ── 대화상자 · 기타 ───────────────────────────────────────── */
 dialog, messagedialog { background: @winbg; color: @fg; }
+/* 확인 창 — 셸 프로그램은 gtk-dialogs-use-header 를 꺼서(theme.apply_gtk_settings) GTK 의 빈 제목 띠가 없다. 그 띠가 맡던 위 여백이
+   함께 사라져 글이 합성기 제목줄 바로 밑(5px)에 붙고 단추까지만 25px 이 비어 위로 쏠려 보였다 — 위에도 같은 만큼 */
+messagedialog .dialog-vbox > box:first-child { margin-top: 20px; }
 dialog label { color: @fg; }
 
 scrollbar { background: transparent; border: none; }
