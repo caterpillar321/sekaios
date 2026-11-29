@@ -1,0 +1,45 @@
+#!/bin/bash
+# SekaiOS — USB 디스크 케이스의 TRIM(UNMAP) 켜기.  sekai-usb-trim sdX   (61-sekai-usb-trim.rules 가 부른다)
+#
+# 리눅스는 디스크가 READ CAPACITY(16) 응답에 "자원 할당 관리(LBPME)" 표시를 해야 TRIM 을 쓴다. 그런데 많은
+# USB-SATA 케이스(ASMedia 등)는 VPD 의 블록 제공 쪽(B2)에 UNMAP 지원(LBPU)을, 블록 한도 쪽(B0)에 UNMAP 한도를
+# 알리면서 그 표시 하나를 빠뜨려 provisioning_mode 가 "full"(TRIM 끔)로 남는다. 윈도우는 이런 케이스에도 TRIM 을
+# 보내므로 같은 SSD 가 윈도우에선 되고 여기선 안 됐다 (850 EVO + ASMedia 케이스로 확인, 2026-11-29 — unmap 으로 바꾸고
+# fstrim 233GiB·쓰기/읽기 대조 이상 없음).
+#
+# 케이스가 스스로 UNMAP 을 할 수 있다고 알린 때만 켠다 — B2 가 없거나 LBPU 가 0 이거나 한도가 0 이면 그대로 둔다
+# (같은 ASMedia 칩이라도 그런 정보를 내놓지 않는 펌웨어가 있다 — ipTIME 케이스). 커널이 이미 정한 모드(unmap·
+# writesame 등)는 건드리지 않는다. 켠 뒤 케이스가 UNMAP 을 거절하면 커널이 알아서 다시 끈다(disabled).
+set -u
+dev="${1##*/}"
+case "$dev" in sd[a-z]|sd[a-z][a-z]) ;; *) exit 0 ;; esac
+sys="/sys/block/$dev/device"
+[ -d "$sys" ] || exit 0
+readlink -f "$sys" | grep -q '/usb[0-9]*/' || exit 0           # USB 로 붙은 디스크만
+
+mode_file=$(ls -d "$sys"/scsi_disk/*/provisioning_mode 2>/dev/null | head -1)
+[ -n "$mode_file" ] && [ -w "$mode_file" ] || exit 0
+[ "$(cat "$mode_file")" = "full" ] || exit 0
+
+# VPD 의 n 번째 바이트부터 len 바이트를 부호 없는 정수로 (빅엔디언)
+vpd_uint() {    # 쪽 파일, 시작, 길이
+    local v
+    v=$(od -A n -t u1 -j "$2" -N "$3" "$1" 2>/dev/null) || return 1
+    [ -n "$v" ] || return 1
+    local n=0 b
+    for b in $v; do n=$(( n * 256 + b )); done
+    echo "$n"
+}
+
+b2="$sys/vpd_pgb2"; b0="$sys/vpd_pgb0"
+[ -r "$b2" ] && [ -r "$b0" ] || exit 0
+flags=$(vpd_uint "$b2" 5 1) || exit 0                          # B2 5번째 바이트: LBPU(0x80)·LBPWS(0x40)·LBPWS10(0x20)
+max_lba=$(vpd_uint "$b0" 20 4) || exit 0                       # B0 20~23: 한 번에 UNMAP 할 수 있는 최대 블록 수
+max_desc=$(vpd_uint "$b0" 24 4) || exit 0                      # B0 24~27: UNMAP 블록 기술자 최대 개수
+if (( flags & 0x80 )) && (( max_lba > 0 )) && (( max_desc > 0 )); then
+    if echo unmap > "$mode_file" 2>/dev/null; then
+        model=$(cat "$sys/model" 2>/dev/null | sed 's/ *$//')
+        logger -t sekai-usb-trim "$dev ($model): 케이스가 UNMAP 을 알려(LBPU, 한도 $max_lba) TRIM 을 켰습니다"
+    fi
+fi
+exit 0

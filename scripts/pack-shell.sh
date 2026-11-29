@@ -455,6 +455,8 @@ if [ "$1" = "configure" ]; then
     systemctl enable sekai-spd-prime.service >/dev/null 2>&1 || true
     # 플랫팩 앱용 NVIDIA GL 확장을 드라이버 버전에 맞춘다 (드라이버를 올리면 옛 확장만 남아 플랫팩 앱이 빈 창 — sekai-flatpak-gl)
     systemctl enable sekai-flatpak-gl.timer >/dev/null 2>&1 || true
+    # USB 디스크 케이스 TRIM (61-sekai-usb-trim.rules) — 새 규칙을 곧바로 읽게 (다음에 꽂는 디스크부터)
+    [ -d /run/systemd/system ] && command -v udevadm >/dev/null && udevadm control --reload >/dev/null 2>&1 || true
     [ -d /run/systemd/system ] && sysctl -q -p /etc/sysctl.d/60-sekai-panic.conf >/dev/null 2>&1 || true
     if [ ! -d /run/live/medium ] && [ ! -f /etc/snapper/configs/root ] \
        && [ "$(findmnt -no FSTYPE,FSROOT / 2>/dev/null)" = "btrfs /@" ] && mountpoint -q /.snapshots; then

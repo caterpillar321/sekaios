@@ -1,0 +1,4 @@
+# USB 디스크 케이스가 UNMAP 을 알리는데 LBPME 표시를 빠뜨려 TRIM 이 꺼진 경우 켠다 (sekai-usb-trim 머리말)
+#   블록 장치가 붙은 뒤(sd 가 용량·TRIM 모드를 정한 뒤)에 — scsi_disk add 때는 그 뒤 재검사가 모드를 다시 덮을 수 있다
+#   ID_BUS 로 거르지 않는다: SATA 명령을 통과시키는 케이스는 ID_BUS=ata 로 나온다. USB 인지는 도우미가 장치 경로로 본다
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="sd*", RUN+="/usr/libexec/sekai/sekai-usb-trim %k"
