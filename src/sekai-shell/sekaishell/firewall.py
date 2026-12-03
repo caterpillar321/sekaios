@@ -1,5 +1,6 @@
 """방화벽 — 설정 › 방화벽과 "허용할까요?" 창(fwprompt)이 함께 쓰는 것: firewalld D-Bus 읽기, 연결을 기다리는 앱 찾기.
 바꾸기는 언제나 /usr/libexec/sekai/sekai-firewall (pkexec)."""
+import ipaddress
 import os
 import re
 import subprocess
@@ -52,6 +53,17 @@ _LOOP4 = "7F"                     # 127.x.x.x — /proc/net/tcp 의 주소는 �
 _LOOP6 = ("00000000000000000000000001000000", "0000000000000000FFFF0000")   # ::1 · ::ffff:127.x (끝 8자리가 v4)
 
 
+def _is_loopback(addr):
+    """ss 의 주소가 이 컴퓨터 안(루프백)인가 — 127.x · ::1 · ::ffff:127.x (IPv6 소켓에 묶은 IPv4 루프백, 자바가 이렇게 연다).
+    글자 비교만 하다 ::ffff:127.0.0.1 을 놓쳐 안드로이드 스튜디오 내부 포트에 "허용할까요?" 가 떴다 (2026-12-04)"""
+    a = addr.split("%", 1)[0].strip("[]")
+    try:
+        ip = ipaddress.ip_address(a)
+    except ValueError:
+        return False
+    return ip.is_loopback or (ip.version == 6 and ip.ipv4_mapped is not None and ip.ipv4_mapped.is_loopback)
+
+
 def listen_signature():
     """지금 밖에서 들어오는 연결을 기다리는 포트들 — {(proto, port)} (127.0.0.1·::1 만 빼고).
     프로그램을 띄우지 않고 /proc/net 만 읽는다 — 몇 초마다 보는 값이 바뀌었을 때만 listening_apps(ss 등)를 부르려고"""
@@ -93,7 +105,7 @@ def listening_apps():
         proto = "tcp" if parts[0].startswith("tcp") else "udp"
         local = parts[4]
         addr, _, port = local.rpartition(":")
-        if not port.isdigit() or addr.strip("[]") in ("127.0.0.1", "::1") or addr.startswith("127."):
+        if not port.isdigit() or _is_loopback(addr):
             continue
         if proto == "udp" and (lo <= int(port) <= hi or int(port) in DISCOVERY_UDP):
             continue
