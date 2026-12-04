@@ -27,7 +27,8 @@ fi
 real_swaylock() {
     found=""
     for p in $(pgrep -u "$(id -u)" -x swaylock 2>/dev/null); do
-        [ "$(readlink "/proc/$p/exe" 2>/dev/null)" = /usr/bin/swaylock ] && [ "/proc/$p/root" -ef / ] && found=$p
+        [ "$(readlink "/proc/$p/exe" 2>/dev/null)" = /usr/bin/swaylock ] \
+            && [ "$(stat -L -c %d:%i "/proc/$p/root" 2>/dev/null)" = "$(stat -c %d:%i /)" ] && found=$p   # 루트가 같은가 (POSIX sh 엔 -ef 가 없다)
     done
     [ -n "$found" ] && echo "$found"
 }
