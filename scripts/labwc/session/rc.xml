@@ -115,9 +115,11 @@
     <keybind key="W-Right"><action name="SnapToEdge" direction="right" combine="yes" /></keybind>
     <keybind key="W-Up"><action name="ToggleMaximize" /></keybind>
     <keybind key="W-Down">
+      <!-- 윈도우 11: 최대화·스냅 상태면 풀고, 아니면 최소화 (query 를 여럿 두면 "또는") -->
       <action name="If">
-        <query maximized="yes" />
-        <then><action name="UnMaximize" /></then>
+        <query maximized="both" />
+        <query tiled="any" />
+        <then><action name="UnSnap" /></then>
         <else><action name="Iconify" /></else>
       </action>
     </keybind>
