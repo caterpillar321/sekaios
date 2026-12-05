@@ -147,6 +147,17 @@ fi
 
 # 설치 USB 자체는 안 된다. 장치 매퍼(Ventoy 등)를 거쳐도 맨 아래 디스크까지 따라간다
 LIVE_DEV="$(findmnt -n -o SOURCE /run/live/medium 2>/dev/null | sed 's/\[.*//')"
+# 디스크 안의 ISO 파일로 켰으면(live-boot findiso) 원본이 루프 장치 — 그 파일이 든 파티션의 디스크를 지킨다
+case "$LIVE_DEV" in
+    /dev/loop*)
+        holder="$(findmnt -n -o SOURCE --mountpoint /run/live/findiso 2>/dev/null | sed 's/\[.*//')"
+        if [ -z "$holder" ]; then
+            back="$(cat "/sys/block/${LIVE_DEV##*/}/loop/backing_file" 2>/dev/null)"
+            [ -n "$back" ] && holder="$(findmnt -n -o SOURCE --target "$back" 2>/dev/null | sed 's/\[.*//')"
+        fi
+        [ -n "$holder" ] && LIVE_DEV="$holder"
+        ;;
+esac
 if [ -z "$PLAN" ] && [ -n "$LIVE_DEV" ]; then
     for d in $(lsblk -snlpo NAME,TYPE "$LIVE_DEV" 2>/dev/null | awk '$2=="disk"{print $1}') "$LIVE_DEV"; do
         [ "$DISK" = "$(realpath "$d" 2>/dev/null)" ] && die "지금 켜져 있는 설치 USB 에는 설치할 수 없습니다"

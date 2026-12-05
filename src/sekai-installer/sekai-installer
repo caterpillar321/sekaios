@@ -56,10 +56,32 @@ TIPS = [
 
 
 # ── 디스크 ────────────────────────────────────────────────
+def _mount_source(target):
+    return subprocess.run(["findmnt", "-no", "SOURCE", "--target" if not target.startswith("/run/live/") else "--mountpoint",
+                           target], capture_output=True, text=True).stdout.strip().split("[")[0]
+
+
+def live_source():
+    """설치 이미지가 든 장치 — USB 로 켰으면 그 USB, 디스크 안의 ISO 파일로 켰으면(live-boot findiso) 그 파일이 든 파티션.
+    ISO 파일로 켜면 /run/live/medium 의 원본이 루프 장치라, 그 디스크를 설치 대상에서 빼지 못했다 (850 PRO 설치기, 2026-12-05)"""
+    src = _mount_source("/run/live/medium")
+    if src.startswith("/dev/loop"):
+        holder = _mount_source("/run/live/findiso")     # live-boot 가 ISO 를 담은 파티션을 여기에 붙인다
+        if not holder:
+            try:
+                with open(f"/sys/block/{os.path.basename(src)}/loop/backing_file") as f:
+                    back = f.read().strip()
+            except OSError:
+                back = ""
+            holder = _mount_source(back) if back else ""
+        if holder:
+            return holder
+    return src
+
+
 def live_disk():
     try:
-        src = subprocess.run(["findmnt", "-no", "SOURCE", "/run/live/medium"],
-                             capture_output=True, text=True).stdout.strip().split("[")[0]
+        src = live_source()
         if not src:
             return None
         pk = subprocess.run(["lsblk", "-no", "PKNAME", src], capture_output=True,

@@ -52,6 +52,20 @@ def live_disks():
     """지금 켜져 있는 설치 USB (와 그 아래 디스크) — 건드리면 안 된다"""
     out = set()
     src = sh(["findmnt", "-no", "SOURCE", "/run/live/medium"], check=False).stdout.strip().split("[")[0]
+    # 디스크 안의 ISO 파일로 켰으면(live-boot findiso) 원본이 루프 장치 — 그 파일이 든 파티션까지 따라간다
+    if src.startswith("/dev/loop"):
+        holder = sh(["findmnt", "-no", "SOURCE", "--mountpoint", "/run/live/findiso"], check=False).stdout.strip().split("[")[0]
+        if not holder:
+            try:
+                with open(f"/sys/block/{os.path.basename(src)}/loop/backing_file") as f:
+                    back = f.read().strip()
+            except OSError:
+                back = ""
+            if back:
+                holder = sh(["findmnt", "-no", "SOURCE", "--target", back], check=False).stdout.strip().split("[")[0]
+        if holder:
+            out.add(os.path.realpath(src))
+            src = holder
     if src:
         for line in sh(["lsblk", "-snlpo", "NAME,TYPE", src], check=False).stdout.splitlines():
             p = line.split()
