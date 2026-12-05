@@ -1,0 +1,17 @@
+# SekaiOS — labwc 시제품 시작 프로그램 (hyprland.conf 의 exec-once 를 옮김)
+#   labwc 가 sh 로 돌린다. 오래 사는 것은 & 로 띄운다.
+touch "$XDG_RUNTIME_DIR/sekai-session.up"
+dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE \
+    XDG_SESSION_DESKTOP LANG LANGUAGE XMODIFIERS QT_IM_MODULES XDG_CONFIG_DIRS XDG_DATA_DIRS
+systemctl --user stop graphical-session.target xdg-desktop-portal.service xdg-desktop-portal-gtk.service xdg-desktop-portal-wlr.service
+systemctl --user start sekai-session.target
+ibus start --type wayland &
+/usr/lib/sekai/keep-running sekai-desk &
+/usr/lib/sekai/keep-running sekai-panel &
+/usr/lib/sekai/keep-running /usr/lib/sekai/polkit-agent &
+/usr/lib/sekai/keep-running /usr/lib/sekai/nm-agent &
+/usr/lib/sekai/keep-running /usr/lib/sekai/automount &
+/usr/lib/sekai/keep-running /usr/lib/sekai/a11yd &
+wl-paste --watch cliphist store &
+/usr/lib/sekai/keep-running sekai-idle &
+( sleep 2; exec /usr/lib/sekai/autostart ) &

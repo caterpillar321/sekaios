@@ -1,0 +1,62 @@
+# SekaiOS — labwc 시제품 테마 (WorldLink hyprbars 제목줄과 같은 색·크기)
+#   어둡되 검정 아님 · 민트 포인트 · 윈도우 11 단추 (docs/design/labwc-prototype.md)
+
+# 테두리 — 윈도우 11 처럼 얇게
+border.width: 1
+window.active.border.color: #4a4a50
+window.inactive.border.color: #3a3a3e
+
+# 제목줄
+window.titlebar.padding.width: 6
+window.titlebar.padding.height: 0
+window.active.title.bg.color: #2c2c30
+window.inactive.title.bg.color: #252528
+window.active.label.text.color: #e6e6ea
+window.inactive.label.text.color: #8e8e95
+window.label.text.justify: left
+
+# 단추 — 윈도우 11 은 46 × 32 쯤. 제목줄 높이(34)는 단추 높이로 정해진다
+window.button.width: 46
+window.button.height: 34
+window.button.spacing: 0
+window.button.hover.bg.color: #ffffff1a
+window.button.hover.bg.corner-radius: 0
+window.active.button.unpressed.image.color: #e6e6ea
+window.inactive.button.unpressed.image.color: #8e8e95
+
+# 그림자
+window.active.shadow.size: 28
+window.inactive.shadow.size: 18
+window.active.shadow.color: #00000066
+window.inactive.shadow.color: #00000040
+
+# 메뉴 (제목줄 오른쪽 클릭 메뉴 등)
+menu.overlap.x: 0
+menu.width.min: 200
+menu.items.bg.color: #2c2c30
+menu.items.text.color: #e6e6ea
+menu.items.active.bg.color: #39c5bb33
+menu.items.active.text.color: #ffffff
+menu.items.padding.x: 12
+menu.items.padding.y: 6
+menu.separator.color: #3a3a3e
+menu.border.width: 1
+menu.border.color: #3a3a3e
+
+# 화면 표시 (창 전환기·데스크톱 이름)
+osd.bg.color: #2c2c30
+osd.border.color: #3a3a3e
+osd.border.width: 1
+osd.label.text.color: #e6e6ea
+osd.window-switcher.style-classic.item.active.bg.color: #39c5bb33
+osd.window-switcher.style-classic.item.active.border.color: #39c5bb
+
+# 스냅 미리보기
+snapping.overlay.region.bg.enabled: yes
+snapping.overlay.region.bg.color: #39c5bb33
+snapping.overlay.region.border.width: 2
+snapping.overlay.region.border.color: #39c5bb
+snapping.overlay.edge.bg.enabled: yes
+snapping.overlay.edge.bg.color: #39c5bb33
+snapping.overlay.edge.border.width: 2
+snapping.overlay.edge.border.color: #39c5bb

@@ -1,0 +1,13 @@
+#!/bin/sh
+# SekaiOS — labwc 시제품 합성기 실행 (sekai-session 이 worldlink 대신 부른다 — install-proto.sh 참고)
+#   sekai-session 이 정한 환경(언어·입력기·사용자 환경 변수·그래픽 카드 고르기)을 그대로 물려받는다.
+# hw-env.sh 가 고른 그래픽 카드 순서(aquamarine 용)를 wlroots 에도
+[ -n "${AQ_DRM_DEVICES:-}" ] && export WLR_DRM_DEVICES="$AQ_DRM_DEVICES"
+export XCURSOR_THEME="${XCURSOR_THEME:-Sekai-Cursor-White}" XCURSOR_SIZE="${XCURSOR_SIZE:-24}"
+export XDG_CONFIG_DIRS="/etc/xdg/sekai:/etc/xdg"
+export XDG_DATA_DIRS="/usr/share/sekai/data:/usr/local/share:/usr/share:/var/lib/flatpak/exports/share"
+export QT_QPA_PLATFORM=wayland GDK_BACKEND=wayland,x11 MOZ_ENABLE_WAYLAND=1
+export XKB_DEFAULT_LAYOUT=us XKB_DEFAULT_OPTIONS="korean:ralt_hangul,korean:rctrl_hanja"
+CONF=/usr/share/sekai/labwc
+[ -d "$HOME/.config/sekai/labwc" ] && CONF="$HOME/.config/sekai/labwc"
+exec labwc -C "$CONF"

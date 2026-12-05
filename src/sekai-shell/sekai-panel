@@ -2674,8 +2674,12 @@ def main():
     threading.Thread(target=_folders, daemon=True).start()
 
     # Wayland(Hyprland) 이면 IPC 소켓, X11 기본 화면 모드면 libwnck 로 흉내
-    if _layer.WAYLAND:
+    if _layer.WAYLAND and os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
         hypr = Hypr()
+    elif _layer.WAYLAND:
+        # 다른 웨이랜드 합성기(labwc 시제품) — 표준 규약으로 흉내 (docs/design/labwc-prototype.md)
+        from sekaishell.wlr import WlrHypr
+        hypr = WlrHypr()
     else:
         from sekaishell.wm import X11Hypr
         hypr = X11Hypr()
