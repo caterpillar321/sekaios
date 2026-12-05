@@ -74,6 +74,11 @@
     </fields>
   </windowSwitcher>
 
+  <!-- 크기 조절: 창 바깥 14px 까지 잡힌다 (WorldLink resize_on_border 를 재어 맞춤) -->
+  <resize>
+    <minimumArea>14</minimumArea>
+  </resize>
+
   <focus>
     <followMouse>no</followMouse>
     <raiseOnFocus>no</raiseOnFocus>
