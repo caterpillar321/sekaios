@@ -58,6 +58,7 @@ case "$1" in
             left)  hyprctl dispatch movewindow mon:l ;;
             right) hyprctl dispatch movewindow mon:r ;;
         esac >/dev/null 2>&1 ;;
+    taskview)      call TaskView ;;                            # 작업 보기 (Win+Tab) — Hyprland 밖 (labwc)
     showdesktop)   call ShowDesktop ;;                         # 바탕 화면 보기 (Win+D) — 다시 하면 되살린다
     power)         call Power "${2:-button}" ;;                # 셸이 없으면 억제도 없어 logind 가 이미 처리했다
     touchpad)      call Touchpad "${2:-toggle}" ;;

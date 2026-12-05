@@ -35,6 +35,7 @@
     <layerRule namespace="sekai-snap" blur="yes" />
     <layerRule namespace="sekai-snapbar" blur="yes" />
     <layerRule namespace="launcher" blur="yes" />
+    <layerRule namespace="sekai-taskview" blur="yes" animation="fade" />
     <!-- 셸 화면 애니메이션 (기본: 커지며 나타남 — hyprland.conf 의 layerrule animation / noanim 과 같게) -->
     <layerRule namespace="sekai-desk" animation="none" />
     <layerRule namespace="sekai-catcher" animation="none" />
@@ -147,6 +148,7 @@
     <keybind key="A-space"><action name="SekaiWindowMenu" /></keybind>
     <keybind key="A-F4"><action name="Close" /></keybind>
     <keybind key="W-d"><action name="Execute" command="sekai-ctl showdesktop" /></keybind>
+    <keybind key="W-Tab"><action name="Execute" command="sekai-ctl taskview" /></keybind>
     <keybind key="A-Tab"><action name="Execute" command="sekai-ctl switch next" /></keybind>
     <keybind key="A-S-Tab"><action name="Execute" command="sekai-ctl switch prev" /></keybind>
     <keybind key="W-Left"><action name="Execute" command="sekai-ctl snap left" /></keybind>

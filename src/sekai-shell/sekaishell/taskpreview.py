@@ -1,35 +1,21 @@
 """작업 표시줄 창 미리보기 — 윈도우 7 이후처럼 앱 버튼에 마우스를 올리면 그 앱 창들의 작은 그림.
 
-그림은 sekai-winshot (hyprland-toplevel-export) 으로 찍는다. 가려진 창·최소화한 창도 찍힌다.
+그림은 sekai-winshot 으로 찍는다 (sekaishell/winshot.py). 가려진 창·최소화한 창도 찍힌다.
 도구가 없거나(기본 화면 모드 등) 찍기에 실패하면 앱 아이콘을 대신 보인다.
 작업 표시줄(모니터마다 하나)이 이 창 하나를 같이 쓴다.
 """
-import os
-
 import gi
 gi.require_version("Gtk", "3.0")
-gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import Gtk, Gdk, GdkPixbuf, Gio, GLib, Pango  # noqa: E402
+from gi.repository import Gtk, Gdk, GLib, Pango  # noqa: E402
 
 from .layer import GtkLayerShell
 from .popup import make_translucent
 from .appicon import app_icon
-from . import dbg
-
-WINSHOT = "/usr/libexec/sekai/sekai-winshot"
+from . import winshot
 THUMB_W, THUMB_H = 200, 120        # 그림 칸 (논리 픽셀)
 CARD_W = THUMB_W + 16              # 카드 너비 (안쪽 여백 포함)
 SPACING, PAD = 6, 8                # 카드 사이, 테두리 안쪽
 SHOW_DELAY, HIDE_DELAY = 350, 300  # ms — 올리고 잠시 뒤에 뜨고, 벗어나고 잠시 뒤에 닫힌다
-
-
-def winshot_target(addr, hypr=None):
-    """sekai-winshot 첫 인자 — Hyprland 는 창 주소(16진), labwc 등은 우리 규약이 알린 캡처 식별자(ext:…)"""
-    if hypr is not None and not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
-        c = next((c for c in (hypr.query("clients") or []) if c.get("address") == addr), None)
-        if c and c.get("sekaiCaptureId"):
-            return "ext:" + c["sekaiCaptureId"]
-    return addr.removeprefix("0x")
 
 
 def _title_of(c):
@@ -306,37 +292,13 @@ class TaskPreview(Gtk.Window):
 
     # ── 창 그림 ──
     def _capture(self, addr, img, gen):
-        if not addr or not os.access(WINSHOT, os.X_OK) or not os.environ.get("WAYLAND_DISPLAY"):
+        if not addr:
             return
         sf = max(1, img.get_scale_factor())
-        try:
-            proc = Gio.Subprocess.new([WINSHOT, winshot_target(addr, self.hypr), str(THUMB_W * sf), str(THUMB_H * sf)],
-                                      Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE)
-        except GLib.Error as e:
-            dbg("[preview] 찍기 실패", e)
-            return
-        proc.communicate_async(None, None, self._captured, (img, gen, sf))
+        winshot.capture(winshot.target(addr, self.hypr), THUMB_W * sf, THUMB_H * sf,
+                        lambda pb: self._captured(pb, img, gen, sf))
 
-    def _captured(self, proc, res, data):
-        img, gen, sf = data
-        try:
-            ok, out, _err = proc.communicate_finish(res)
-        except GLib.Error:
+    def _captured(self, pb, img, gen, sf):
+        if gen != self._gen or pb is None:
             return
-        if gen != self._gen or not ok or not proc.get_successful() or out is None:
-            return
-        raw = out.get_data()
-        head, _, px = raw.partition(b"\n")
-        try:
-            magic, w, h = head.split()
-            w, h = int(w), int(h)
-        except ValueError:
-            return
-        if magic != b"SWS1" or len(px) != w * h * 4:
-            return
-        pb = GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(px), GdkPixbuf.Colorspace.RGB, True, 8, w, h, w * 4)
-        if sf > 1:
-            surf = Gdk.cairo_surface_create_from_pixbuf(pb, sf, None)
-            img.set_from_surface(surf)
-        else:
-            img.set_from_pixbuf(pb)
+        winshot.set_image(img, pb, sf)

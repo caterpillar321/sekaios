@@ -673,6 +673,34 @@ window.switcher-window, window.osd-window { background: transparent; color: @fg;
 .switch-card.selected label { color: @fg; }
 .switcher-title { font-size: 9.75pt; font-weight: 600; color: @fg; padding: 2px 8px 0 8px; }
 
+/* ═══ 작업 보기 (Win+Tab — labwc, sekaishell/taskview.py) ════════════════════ */
+window.taskview-window { background: alpha(@surface, 0.55); color: @fg; }
+.taskview { padding: 48px 48px 28px 48px; }
+.tv-empty { font-size: 11pt; color: @text2; }
+.tv-card {
+    padding: 8px 8px 10px 8px;
+    border-radius: 8px;
+    border: 2px solid transparent;
+}
+.tv-card label { font-size: 9pt; color: @text2; }
+.tv-card.selected { background: alpha(@fg, 0.08); border-color: @accent; }
+.tv-card.selected label { color: @fg; }
+.tv-card.minimized .tv-thumb { opacity: 0.6; }
+.tv-thumb { border-radius: 6px; background: alpha(@fg, 0.04); }
+.tv-close { min-width: 22px; min-height: 22px; padding: 0; border-radius: 4px; color: @text2; opacity: 0; }
+.tv-card.selected .tv-close { opacity: 1; }
+.tv-close:hover { background: #c42b1c; color: #ffffff; }
+.tv-desks {
+    background: @glass;
+    border: 1px solid @line;
+    border-radius: 8px;
+    padding: 8px;
+}
+.tv-desk { padding: 8px 16px; border-radius: 6px; font-size: 9.5pt; color: @text2; background: transparent; border: none; }
+.tv-desk:hover { background: alpha(@fg, 0.08); color: @fg; }
+.tv-desk.current { background: alpha(@accent, 0.22); color: @fg; }
+.tv-desk.new { color: @text3; }
+
 /* ═══ 화면마다 창 배치 (Win+Shift+T — sekaishell/tilepick.py) ═══════════════ */
 .tilepick {
     background: @glass;

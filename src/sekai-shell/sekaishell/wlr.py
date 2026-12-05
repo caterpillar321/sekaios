@@ -341,7 +341,8 @@ class WlrHypr:
         ws = MIN_WS if st & S_MINIMIZED else {"id": w["desktop"], "name": str(w["desktop"])}
         c = {"address": "0x" + format(n, "x"), "mapped": True, "hidden": False,
              "at": [x - el, y - et], "size": [cw + el + er, ch + et + eb],
-             "workspace": ws, "floating": True, "monitor": 0, "class": w["app_id"], "title": w["title"],
+             "workspace": ws, "floating": True, "monitor": self._out_of(x + cw / 2, y + ch / 2),
+             "class": w["app_id"], "title": w["title"],
              "initialClass": w["app_id"], "initialTitle": w["title"], "pid": 0, "xwayland": False,
              "pinned": bool(st & S_STICKY), "sekaiOnTop": bool(st & S_ONTOP),
              "fullscreen": 2 if st & S_FULLSCREEN else 0, "fullscreenClient": 0,
@@ -389,6 +390,10 @@ class WlrHypr:
             return {"int": 0, "custom": "0"}
         return []
 
+    def _out_of(self, cx, cy):
+        """점(논리 좌표)이 있는 출력 번호 — monitors 의 id 와 같다 (모르면 0)"""
+        return next((i for i, o in enumerate(self.outs) if o[1] <= cx < o[1] + o[3] and o[2] <= cy < o[2] + o[4]), 0)
+
     def _monitors_from_outs(self):
         """우리 규약의 출력(커넥터 이름·논리 상자·쓸 수 있는 상자) → hyprctl -j monitors 와 같은 모양.
         배율은 같은 자리의 GDK 모니터에서 (width·height 는 Hyprland 처럼 픽셀)"""
@@ -398,11 +403,17 @@ class WlrHypr:
             m = disp.get_monitor(i)
             gdk.append((m.get_geometry(), m.get_scale_factor()))
         a = self._active_desktop()
+        # 초점 모니터 = 지금 창(가운데)이 있는 출력 — 없으면 첫 출력 (시작 메뉴·작업 보기가 그 모니터에 뜬다)
+        focus = 0
+        _n, aw = self._active()
+        if aw:
+            gx, gy, cw, ch = aw["geo"][:4]
+            focus = self._out_of(gx + cw / 2, gy + ch / 2)
         res = []
         for i, (name, x, y, w, h, ux, uy, uw, uh) in enumerate(self.outs):
             sc = next((f for g, f in gdk if g.x == x and g.y == y), 1)
             res.append({"id": i, "name": name, "description": name, "x": x, "y": y,
-                        "width": w * sc, "height": h * sc, "scale": float(sc), "transform": 0, "focused": i == 0,
+                        "width": w * sc, "height": h * sc, "scale": float(sc), "transform": 0, "focused": i == focus,
                         "activeWorkspace": {"id": a, "name": str(a)},
                         "reserved": [ux - x, uy - y, (x + w) - (ux + uw), (y + h) - (uy + uh)]})
         return res
