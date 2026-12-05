@@ -83,6 +83,23 @@ def build_rc(store, src):
     _set(li, "device/naturalScroll", _yes(i.get("tp_natural_scroll", True)), {"category": "touchpad"})
     _set(li, "device/disableWhileTyping", _yes(i.get("tp_dwt", True)), {"category": "touchpad"})
     _set(root, "focus/followMouse", _yes(int(i.get("follow_mouse", 2)) == 1))
+    # 데스크톱 개수·이름 — 설정 › 멀티태스킹 · Win+Ctrl+D/F4 · 작업 보기 (sekaishell/desktops.py 가 저장)
+    try:
+        from . import desktops
+        names = desktops.load()
+        dk = _child(root, "desktops")
+        dk.set("number", str(len(names)))
+        for old in dk.findall("names"):
+            dk.remove(old)
+        nm = ET.SubElement(dk, "names")
+        nm.text = "\n      "
+        nm.tail = "\n  "
+        for i in range(1, len(names) + 1):
+            el = ET.SubElement(nm, "name")
+            el.text = desktops.display(names, i)
+            el.tail = "\n      " if i < len(names) else "\n    "
+    except Exception as e:
+        dbg("[labwcconf] 데스크톱", e)
     th = _child(root, "theme")
     _set(th, "cornerRadius", int(a.get("rounding", 8)))
     _set(th, "dropShadows", _yes(a.get("shadow", True)))

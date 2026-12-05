@@ -84,7 +84,13 @@ def _regen_fragment():
     """다음 로그인(과 Hyprland 가 설정을 다시 읽을 때)에도 같게 — 조각 파일을 새로 쓴다"""
     try:
         from .store import Store
-        Store().write_hypr_fragment()
+        st = Store()
+        st.write_hypr_fragment()
+        # labwc: 데스크톱 개수·이름은 rc.xml <desktops> — 다시 만들어 읽히면 labwc 가 끝에서 늘리거나 줄인다
+        from . import labwcconf
+        if labwcconf.active():
+            st.write_labwc_config()
+            labwcconf.reconfigure()
     except Exception as e:
         dbg("[desktops] 조각 다시 쓰기 실패", e)
 
@@ -138,6 +144,12 @@ def _ctl_backend(args, js):
     return None if js else ""
 
 
+def _dispatch_later(cmd, ms=350):
+    """labwc 가 다시 읽고 새 데스크톱을 알려 올 때까지 기다렸다가 (패널의 GLib 루프에서)"""
+    from gi.repository import GLib
+    GLib.timeout_add(ms, lambda: (_ctl("dispatch", *cmd.split(" ", 1)), False)[1])
+
+
 def _ctl(*args, js=False):
     if _backend is not None and not hyprland():
         return _ctl_backend(args, js)
@@ -156,6 +168,11 @@ def _ctl(*args, js=False):
 
 
 def _batch(cmds):
+    if _backend is not None and not hyprland():
+        for c in cmds:                                  # 흉내층은 묶어 보내기가 없다 — 하나씩
+            verb, _, rest = c.partition(" ")
+            _ctl(verb, rest)
+        return
     # ; 로 잇는다 — 창 주소·번호만 들어가므로 ; 가 섞일 일이 없다
     for i in range(0, len(cmds), 40):
         _ctl("--batch", "; ".join(cmds[i:i + 40]))
@@ -295,6 +312,9 @@ def go(i, live=None, names=None):
         return None
     desk_ws, desk_mon = _desk(live, names)
     names = _ensure(i, live, names, desk_ws)
+    if live.fixed and i > live.fixed:
+        _dispatch_later(f"focusworkspaceoncurrentmonitor {i}")   # labwc 가 새 데스크톱을 만든 뒤에
+        return display(names, i)
     _focus_mon(live, desk_mon)
     _ctl("dispatch", "focusworkspaceoncurrentmonitor", i)
     _name_live(names, i, live)
@@ -316,8 +336,6 @@ def step(d):
 def new(switch=True):
     """맨 뒤에 새 데스크톱 (Win+Ctrl+D 는 만들고 그리로 간다)"""
     live, names = Live(), load()
-    if live.fixed:
-        return Note("이 합성기(labwc)에서는 아직 데스크톱을 늘리거나 닫을 수 없습니다")
     n = live.count(names)
     if n >= MAX:
         return Note(f"데스크톱은 {MAX}개까지 만들 수 있습니다")
@@ -326,7 +344,9 @@ def new(switch=True):
     _evict([k], live, desk_ws)
     names = save(_pad(names, n) + [""])
     _ctl("keyword", "workspace", rule(names, k))       # 규칙이 먼저 — 새로 생길 때 이 이름으로
-    if switch:
+    if switch and live.fixed:
+        _dispatch_later(f"focusworkspaceoncurrentmonitor {k}")   # labwc 가 새 데스크톱을 알려 온 뒤에
+    elif switch:
         _focus_mon(live, desk_mon)
         _ctl("dispatch", "focusworkspaceoncurrentmonitor", k)
     # 번호가 같은 빈 워크스페이스가 남아 있을 수 있다 (앞서 지운 데스크톱) — 이름을 새로 붙이면
@@ -338,8 +358,6 @@ def new(switch=True):
 def remove(k=None):
     """데스크톱 k(없으면 지금 것)를 닫는다 — 창은 왼쪽 데스크톱으로 (첫 데스크톱이면 오른쪽 것과 합친다)"""
     live, names = Live(), load()
-    if live.fixed:
-        return Note("이 합성기(labwc)에서는 아직 데스크톱을 늘리거나 닫을 수 없습니다")
     n = live.count(names)
     cur, desk_mon = _desk(live, names)
     k = k or cur
