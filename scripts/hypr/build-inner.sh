@@ -106,7 +106,10 @@ REV="sekai2"
 #   aquamarine sekai8: 구형(legacy) KMS 커밋이 커서를 바꾸지 않는 프레임마다 커서를 숨겼다 — 가만히 있는데 화면이 다시 그려지면
 #      (마우스가 지나간 곳의 효과·시계) 커서가 사라지고 움직이면 나타났다. nouveau 는 기본으로 원자 설정을 안 줘 legacy 를 탄다
 #      (드라이버 안 깐 GTX 1660 SUPER, sekai-pc-subone 2026-10-25). 원본 main 에도 같은 코드 (patches/aquamarine/0005)
-rev_for() { case "$1" in aquamarine) echo sekai8 ;; hyprbars) echo sekai67 ;; hyprexpo) echo sekai55 ;; worldlink|sekaicomp|hyprland) echo sekai70 ;; *) echo "$REV" ;; esac; }
+#   aquamarine sekai9: 약한 보조 GPU(nouveau — 옛 OS 때문에 꽂아 둔 GT 710 등)는 주 GPU 가 그린 화면을 자기 GL 로 받다 죽거나
+#      느리다 → 주 GPU 렌더러가 화면을 읽고 CPU 가 보조 GPU 의 dumb 버퍼에 복사, 보조는 내보내기만 (원본 evdi CPU 복사 ea1f192 와
+#      같은 생각). 그 화면의 커서는 소프트웨어로. SEKAI_MGPU_CPU_COPY=1 강제·0 끔 (Z97 HD 4600 + GT 710, 2026-12-05) (patches/aquamarine/0006)
+rev_for() { case "$1" in aquamarine) echo sekai9 ;; hyprbars) echo sekai67 ;; hyprexpo) echo sekai55 ;; worldlink|sekaicomp|hyprland) echo sekai70 ;; *) echo "$REV" ;; esac; }
 
 mkdir -p "$SRC" "$OUT"
 export CMAKE_BUILD_PARALLEL_LEVEL="$(nproc)"

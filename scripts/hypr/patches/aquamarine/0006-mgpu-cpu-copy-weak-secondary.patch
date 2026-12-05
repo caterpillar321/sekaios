@@ -1,0 +1,132 @@
+diff --git a/src/backend/drm/DRM.cpp b/src/backend/drm/DRM.cpp
+index 683ee33..b80b346 100644
+--- a/src/backend/drm/DRM.cpp
++++ b/src/backend/drm/DRM.cpp
+@@ -16,6 +16,8 @@
+ #include <system_error>
+ #include <sys/mman.h>
+ #include <fcntl.h>
++#include <poll.h>
++#include <unordered_map>
+ 
+ extern "C" {
+ #include <libseat.h>
+@@ -34,6 +36,39 @@ extern "C" {
+ #include "hwdata.hpp"
+ #include "Renderer.hpp"
+ 
++// SEKAI: a weak secondary GPU (nouveau, e.g. a GT 710 kept for an old OS) crashes or crawls when it has to import and draw the
++//   primary GPU's frame with its own GL. For those, skip the secondary's GL entirely: the primary renderer reads the frame back
++//   and the CPU copies it into a dumb buffer on the secondary, which only scans it out (the same idea as upstream's evdi
++//   CPU-copy fallback, ea1f192). SEKAI_MGPU_CPU_COPY=1 forces it for any secondary, =0 turns it off. (Z97 + GT 710, 2026-12-05)
++static bool sekaiMgpuCpuCopyFor(const void* key, int fd, bool haveDumb, const std::string& gpuName, Hyprutils::Memory::CSharedPointer<Aquamarine::CBackend> log) {
++    static std::unordered_map<const void*, bool> cache;
++    if (auto it = cache.find(key); it != cache.end())
++        return it->second;
++    bool        on  = false;
++    const char* env = getenv("SEKAI_MGPU_CPU_COPY");
++    std::string drv = "unknown";
++    if (fd >= 0) {
++        if (auto ver = drmGetVersion(fd)) {
++            if (ver->name)
++                drv = ver->name;
++            drmFreeVersion(ver);
++        }
++    }
++    if (env && std::string_view(env) == "1")
++        on = true;
++    else if (env && std::string_view(env) == "0")
++        on = false;
++    else
++        on = drv == "nouveau";
++    if (on && !haveDumb)
++        on = false;
++    if (log)
++        log->log(Aquamarine::AQ_LOG_DEBUG, std::format("drm: secondary {} ({}) {} CPU copy for the primary's frames", gpuName, drv, on ? "uses" : "doesn't use"));
++    cache[key] = on;
++    return on;
++}
++#define sekaiMgpuCpuCopy(b) sekaiMgpuCpuCopyFor((b), (b)->gpu ? (b)->gpu->fd : -1, !!(b)->dumbAllocator, (b)->gpuName, (b)->backend.lock())
++
+ using namespace Aquamarine;
+ using namespace Hyprutils::Memory;
+ using namespace Hyprutils::Math;
+@@ -1688,7 +1723,66 @@ bool Aquamarine::CDRMOutput::commitState(bool onlyTest) {
+ 
+         SP<CDRMFB> drmFB;
+ 
+-        if (backend->shouldBlit()) {
++        SP<Aquamarine::CDRMRenderer> sekaiPrimaryRenderer;
++        if (backend->primary)
++            sekaiPrimaryRenderer = backend->primary->rendererState.renderer;
++
++        if (backend->shouldBlit() && sekaiPrimaryRenderer && sekaiMgpuCpuCopy(backend.get())) {
++            // SEKAI: CPU copy into a dumb buffer on this (weak) GPU — see sekaiMgpuCpuCopy
++            if (!mgpu.swapchain)
++                mgpu.swapchain = CSwapchain::create(backend->dumbAllocator, backend.lock());
++
++            auto OPTIONS     = swapchain->currentOptions();
++            OPTIONS.size     = STATE.buffer->size;
++            OPTIONS.format   = DRM_FORMAT_XRGB8888;
++            OPTIONS.multigpu = false;
++            OPTIONS.cursor   = false;
++            OPTIONS.scanout  = true;
++            if (!mgpu.swapchain->reconfigure(OPTIONS)) {
++                backend->backend->log(AQ_LOG_ERROR, "drm: CPU copy: the dumb swapchain failed reconfiguring");
++                return false;
++            }
++
++            auto NEWAQBUF = mgpu.swapchain->next(nullptr);
++            if (!NEWAQBUF) {
++                backend->backend->log(AQ_LOG_ERROR, "drm: CPU copy: no dumb buffer");
++                return false;
++            }
++
++            // the frame must be finished before reading it back — wait on its fence on the CPU (no EGL context needed)
++            if ((COMMITTED & COutputState::eOutputStateProperties::AQ_OUTPUT_STATE_EXPLICIT_IN_FENCE) && STATE.explicitInFence >= 0) {
++                pollfd pfd = {.fd = STATE.explicitInFence, .events = POLLIN, .revents = 0};
++                poll(&pfd, 1, 100);
++            }
++
++            const auto   W      = (size_t)STATE.buffer->size.x;
++            const auto   H      = (size_t)STATE.buffer->size.y;
++            const size_t STRIDE = NEWAQBUF->dmabuf().strides.at(0);
++            auto [dst, dstFmt, dstLen] = NEWAQBUF->beginDataPtr(0);
++            if (!dst || W == 0 || H == 0 || STRIDE < W * 4 || dstLen < STRIDE * (H - 1) + W * 4) {
++                backend->backend->log(AQ_LOG_ERROR, "drm: CPU copy: bad dumb buffer");
++                NEWAQBUF->endDataPtr();
++                return false;
++            }
++
++            static std::vector<uint8_t> rgba;
++            rgba.resize(W * H * 4);
++            sekaiPrimaryRenderer->readBuffer(STATE.buffer, rgba);
++
++            // GL gives R,G,B,A bytes; XRGB8888 in memory is B,G,R,X
++            for (size_t y = 0; y < H; ++y) {
++                const uint32_t* src = (const uint32_t*)(rgba.data() + y * W * 4);
++                uint32_t*       out = (uint32_t*)(dst + y * STRIDE);
++                for (size_t x = 0; x < W; ++x) {
++                    const uint32_t v = src[x];
++                    out[x]           = (v & 0xFF00FF00) | ((v >> 16) & 0xFF) | ((v & 0xFF) << 16);
++                }
++            }
++            NEWAQBUF->endDataPtr();
++
++            state->setExplicitInFence(-1);
++            drmFB = CDRMFB::create(NEWAQBUF, backend, nullptr);
++        } else if (backend->shouldBlit()) {
+             if (!backend->rendererState.renderer) {
+                 backend->backend->log(AQ_LOG_ERROR, "drm: No renderer attached to backend when required for blitting");
+                 return false;
+@@ -1855,6 +1949,10 @@ bool Aquamarine::CDRMOutput::setCursor(SP<IBuffer> buffer, const Vector2D& hotsp
+     if (!connector->crtc)
+         return false;
+ 
++    // SEKAI: a CPU-copy secondary draws nothing itself — let the compositor draw the cursor into the frame
++    if (buffer && backend->shouldBlit() && backend->primary && sekaiMgpuCpuCopy(backend.get()))
++        return false;
++
+     state->internalState.committed |= COutputState::AQ_OUTPUT_STATE_CURSOR_SHAPE;
+     if (!buffer)
+         setCursorVisible(false);
