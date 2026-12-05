@@ -8,6 +8,8 @@ export XDG_CONFIG_DIRS="/etc/xdg/sekai:/etc/xdg"
 export XDG_DATA_DIRS="/usr/share/sekai/data:/usr/local/share:/usr/share:/var/lib/flatpak/exports/share"
 export QT_QPA_PLATFORM=wayland GDK_BACKEND=wayland,x11 MOZ_ENABLE_WAYLAND=1
 export XKB_DEFAULT_LAYOUT=us XKB_DEFAULT_OPTIONS="korean:ralt_hangul,korean:rctrl_hanja"
+# 셸 화면 흐림 (patches/0002) — hyprland.conf 의 layerrule blur 와 같은 목록 (투명한 곳은 마스크로 뺀다)
+export SEKAI_LAYER_BLUR="sekai-panel:sekai-menu:sekai-popup:sekai-toast:sekai-switcher:sekai-osd:sekai-snap:sekai-snapbar:launcher"
 CONF=/usr/share/sekai/labwc
 [ -d "$HOME/.config/sekai/labwc" ] && CONF="$HOME/.config/sekai/labwc"
 exec labwc -C "$CONF"

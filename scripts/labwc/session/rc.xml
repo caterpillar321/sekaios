@@ -13,6 +13,17 @@
     <reuseOutputMode>yes</reuseOutputMode>
   </core>
 
+  <!-- 흐림 (SceneFX) — WorldLink 의 blur(size 10 · passes 3)와 Hyprland 기본 밝기·대비 -->
+  <blur>
+    <passes>3</passes>
+    <radius>10</radius>
+    <noise>0.0117</noise>
+    <brightness>0.8172</brightness>
+    <contrast>0.8916</contrast>
+    <saturation>1.1</saturation>
+    <strength>1.0</strength>
+  </blur>
+
   <placement>
     <policy>center</policy>
   </placement>

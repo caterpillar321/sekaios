@@ -8,7 +8,7 @@ set -euo pipefail
 SRC=/build/src
 OUT=/build/deb
 LOG=/build/log
-BPO_SUFFIX="~bpo13+sekai1"          # 데비안 백포트 규칙(~bpoNN+M)과 같은 꼴 — 진짜 데비안 백포트가 나오면 그쪽이 이긴다
+BPO_SUFFIX="${BPO_SUFFIX:-~bpo13+sekai1}"          # 데비안 백포트 규칙(~bpoNN+M)과 같은 꼴 — 진짜 데비안 백포트가 나오면 그쪽이 이긴다
 PKGS="${PKGS:-libdrm pixman wlroots scenefx labwc}"
 
 C_B=$'\033[1;36m'; C_G=$'\033[1;32m'; C_R=$'\033[1;31m'; C_0=$'\033[0m'

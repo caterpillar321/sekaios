@@ -72,6 +72,7 @@ say "빌드 시작"; echo
 set +e
 chroot "$BR" /usr/bin/env -i HOME=/root TERM="${TERM:-xterm}" PATH=/usr/sbin:/usr/bin:/sbin:/bin \
     DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 DEBEMAIL="sekai@localhost" DEBFULLNAME="SekaiOS" \
+    ${PKGS:+PKGS="$PKGS"} ${SKIP_BUILT:+SKIP_BUILT="$SKIP_BUILT"} ${BPO_SUFFIX:+BPO_SUFFIX="$BPO_SUFFIX"} \
     /bin/bash /build/build-inner.sh "$@"
 RC=$?
 set -e
