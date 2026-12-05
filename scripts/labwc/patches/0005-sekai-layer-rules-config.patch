@@ -1,0 +1,227 @@
+diff --git a/include/config/rcxml.h b/include/config/rcxml.h
+index 751c67d..44b0115 100644
+--- a/include/config/rcxml.h
++++ b/include/config/rcxml.h
+@@ -68,6 +68,13 @@ struct workspace_config {
+ 	char *name;
+ };
+ 
++/* SekaiOS: <layerRules><layerRule namespace="sekai-*" blur="yes" /></layerRules> */
++struct sekai_layer_rule {
++	struct wl_list link;
++	char *namespace;        /* fnmatch 패턴 */
++	bool blur;
++};
++
+ struct rcxml {
+ 	/* from command line */
+ 	char *config_dir;
+@@ -226,6 +233,8 @@ struct rcxml {
+ 	} window_switcher;
+ 
+ 	struct wl_list window_rules; /* struct window_rule.link */
++	/* SekaiOS: <layerRules> — 레이어 화면(셸) 이름별 흐림 */
++	struct wl_list sekai_layer_rules; /* struct sekai_layer_rule.link */
+ 
+ 	/* Menu */
+ 	unsigned int menu_ignore_button_release_period;
+diff --git a/include/layers.h b/include/layers.h
+index d6e4d5b..234cbc1 100644
+--- a/include/layers.h
++++ b/include/layers.h
+@@ -26,6 +26,7 @@ struct lab_layer_surface {
+ 
+ 	/* SekaiOS: 셸 화면 흐림 (SEKAI_LAYER_BLUR 이름 목록) */
+ 	struct wlr_scene_blur *sekai_blur;
++	struct wl_list sekai_link; /* 모든 레이어 화면 — 설정을 다시 읽을 때 흐림을 다시 정하려고 */
+ };
+ 
+ struct lab_layer_popup {
+@@ -49,4 +50,7 @@ void layers_arrange(struct output *output);
+ void layer_try_set_focus(struct seat *seat,
+ 	struct wlr_layer_surface_v1 *layer_surface);
+ 
++/* SekaiOS: rc.xml <layerRules> 를 다시 읽은 뒤 떠 있는 레이어 화면의 흐림을 다시 정한다 */
++void layers_sekai_reconfigure(void);
++
+ #endif /* LABWC_LAYERS_H */
+diff --git a/src/config/rcxml.c b/src/config/rcxml.c
+index 43a74a8..439c4c9 100644
+--- a/src/config/rcxml.c
++++ b/src/config/rcxml.c
+@@ -360,6 +360,46 @@ fill_window_rules(xmlNode *node)
+ 	}
+ }
+ 
++/* SekaiOS: <layerRules> */
++static void
++fill_sekai_layer_rule(xmlNode *node)
++{
++	struct sekai_layer_rule *rule = znew(*rule);
++	wl_list_append(&rc.sekai_layer_rules, &rule->link);
++	xmlNode *child;
++	char *key, *content;
++	LAB_XML_FOR_EACH(node, child, key, content) {
++		if (!strcasecmp(key, "namespace")) {
++			xstrdup_replace(rule->namespace, content);
++		} else if (!strcasecmp(key, "blur")) {
++			set_bool(content, &rule->blur);
++		}
++	}
++}
++
++static void
++fill_sekai_layer_rules(xmlNode *node)
++{
++	xmlNode *child;
++	char *key, *content;
++	LAB_XML_FOR_EACH(node, child, key, content) {
++		if (!strcasecmp(key, "layerRule")) {
++			fill_sekai_layer_rule(child);
++		}
++	}
++}
++
++static void
++clear_sekai_layer_rules(void)
++{
++	struct sekai_layer_rule *rule, *tmp;
++	wl_list_for_each_safe(rule, tmp, &rc.sekai_layer_rules, link) {
++		wl_list_remove(&rule->link);
++		zfree(rule->namespace);
++		zfree(rule);
++	}
++}
++
+ static void
+ clear_window_switcher_fields(void)
+ {
+@@ -1157,6 +1197,8 @@ entry(xmlNode *node, char *nodename, char *content)
+ 		fill_window_switcher_fields(node);
+ 	} else if (!strcasecmp(nodename, "windowRules")) {
+ 		fill_window_rules(node);
++	} else if (!strcasecmp(nodename, "layerRules")) {
++		fill_sekai_layer_rules(node);   /* SekaiOS */
+ 	} else if (!strcasecmp(nodename, "font.theme")) {
+ 		fill_font(node);
+ 	} else if (!strcasecmp(nodename, "map.tablet")) {
+@@ -1577,6 +1619,7 @@ rcxml_init(void)
+ 		wl_list_init(&rc.regions);
+ 		wl_list_init(&rc.window_switcher.osd.fields);
+ 		wl_list_init(&rc.window_rules);
++		wl_list_init(&rc.sekai_layer_rules);
+ 		wl_list_init(&rc.touch_configs);
+ 	}
+ 	has_run = true;
+@@ -2164,6 +2207,7 @@ rcxml_finish(void)
+ 	zfree(rc.window_switcher.osd.thumbnail_label_format);
+ 
+ 	clear_title_layout();
++	clear_sekai_layer_rules();   /* SekaiOS */
+ 
+ 	struct usable_area_override *area, *area_tmp;
+ 	wl_list_for_each_safe(area, area_tmp, &rc.usable_area_overrides, link) {
+diff --git a/src/layers.c b/src/layers.c
+index c6c99a9..6342d62 100644
+--- a/src/layers.c
++++ b/src/layers.c
+@@ -251,33 +251,27 @@ is_on_demand(struct wlr_layer_surface_v1 *layer_surface)
+ 
+ /*
+  * SekaiOS: 셸 화면(레이어) 흐림 — Hyprland 의 "layerrule = blur" + "ignorealpha" 와 같은 일.
+- *   GTK3 셸은 ext-background-effect-v1 을 말하지 못해서, 이름(namespace)이 SEKAI_LAYER_BLUR(':' 로 나눈
+- *   fnmatch 패턴)에 맞는 레이어 화면 아래에 화면 크기만 한 흐림 노드를 깐다. 투명도 마스크를 그 화면으로
++ *   GTK3 셸은 ext-background-effect-v1 을 말하지 못해서, rc.xml <layerRules> 에서 이름(namespace)이 맞고
++ *   blur="yes" 인 레이어 화면 아래에 화면 크기만 한 흐림 노드를 깐다. 투명도 마스크를 그 화면으로
+  *   두어 투명한 곳(둥근 모서리 바깥·그림자 여백)은 흐리지 않는다. (알파 문턱값은 SceneFX 0.5 다음 판부터)
+  */
++static struct wl_list sekai_layers = { &sekai_layers, &sekai_layers };
++
+ static bool
+ sekai_layer_blur_match(const char *ns)
+ {
+-	static bool init;
+-	static char *list;
+-	if (!init) {
+-		init = true;
+-		const char *e = getenv("SEKAI_LAYER_BLUR");
+-		list = (e && *e) ? xstrdup(e) : NULL;
+-	}
+-	if (!list || !ns) {
++	if (!ns) {
+ 		return false;
+ 	}
+-	char *copy = xstrdup(list), *save = NULL;
+-	bool hit = false;
+-	for (char *t = strtok_r(copy, ":", &save); t; t = strtok_r(NULL, ":", &save)) {
+-		if (!fnmatch(t, ns, 0)) {
+-			hit = true;
+-			break;
++	/* 맞는 규칙 중 마지막 것이 이긴다 (뒤에 둔 규칙으로 앞의 것을 덮을 수 있게) */
++	bool blur = false;
++	struct sekai_layer_rule *rule;
++	wl_list_for_each(rule, &rc.sekai_layer_rules, link) {
++		if (rule->namespace && !fnmatch(rule->namespace, ns, 0)) {
++			blur = rule->blur;
+ 		}
+ 	}
+-	free(copy);
+-	return hit;
++	return blur;
+ }
+ 
+ static struct wlr_scene_buffer *
+@@ -310,6 +304,11 @@ sekai_layer_blur_update(struct lab_layer_surface *layer)
+ 	}
+ 	struct wlr_layer_surface_v1 *ls = layer->scene_layer_surface->layer_surface;
+ 	if (!sekai_layer_blur_match(ls->namespace)) {
++		/* 설정을 다시 읽어 규칙에서 빠졌으면 걷어 낸다 */
++		if (layer->sekai_blur) {
++			wlr_scene_node_destroy(&layer->sekai_blur->node);
++			layer->sekai_blur = NULL;
++		}
+ 		return;
+ 	}
+ 	int w = ls->surface->current.width;
+@@ -442,6 +441,7 @@ handle_node_destroy(struct wl_listener *listener, void *data)
+ 	wl_list_remove(&layer->new_popup.link);
+ 	wl_list_remove(&layer->output_destroy.link);
+ 	wl_list_remove(&layer->node_destroy.link);
++	wl_list_remove(&layer->sekai_link);   /* SekaiOS */
+ 	free(layer);
+ }
+ 
+@@ -775,6 +775,7 @@ handle_new_layer_surface(struct wl_listener *listener, void *data)
+ 
+ 	struct lab_layer_surface *surface = znew(*surface);
+ 	surface->layer_surface = layer_surface;
++	wl_list_insert(&sekai_layers, &surface->sekai_link);   /* SekaiOS */
+ 
+ 	struct output *output = layer_surface->output->data;
+ 
+@@ -833,3 +834,13 @@ layers_finish(void)
+ {
+ 	wl_list_remove(&server.new_layer_surface.link);
+ }
++
++/* SekaiOS: 설정을 다시 읽은 뒤 — 떠 있는 셸 화면의 흐림을 새 규칙으로 */
++void
++layers_sekai_reconfigure(void)
++{
++	struct lab_layer_surface *layer;
++	wl_list_for_each(layer, &sekai_layers, sekai_link) {
++		sekai_layer_blur_update(layer);
++	}
++}
+diff --git a/src/server.c b/src/server.c
+index b117d91..993aef4 100644
+--- a/src/server.c
++++ b/src/server.c
+@@ -121,6 +121,7 @@ reload_config_and_theme(void)
+ 	menu_reconfigure();
+ 	seat_reconfigure();
+ 	background_effect_reconfigure();
++	layers_sekai_reconfigure();   /* SekaiOS */
+ 	regions_reconfigure();
+ 	resize_indicator_reconfigure();
+ 	kde_server_decoration_update_default();

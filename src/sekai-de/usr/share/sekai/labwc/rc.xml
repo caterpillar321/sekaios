@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <!--
-  SekaiOS — labwc 시제품 설정 (docs/design/labwc-prototype.md)
+  SekaiOS — labwc 세션 설정 (sekai-session 이 ~/.config/sekai/compositor = labwc 면 쓴다 · docs/design/labwc-prototype.md)
   지금 WorldLink 의 hyprland.conf 단축키·제목줄을 labwc 로 옮긴 것.
   셸 동작(sekai-ctl …)은 그대로 부르고, 창 동작은 labwc 내장 동작으로 바꾼다
   (sekai-ctl snap/move/desktop 은 Hyprland 통신을 쓰므로 labwc 에서 안 된다).
@@ -23,6 +23,19 @@
     <saturation>1.1</saturation>
     <strength>1.0</strength>
   </blur>
+
+  <!-- 셸 화면 흐림 (SekaiOS labwc — hyprland.conf 의 layerrule blur 와 같은 목록). 둥근 모서리 바깥처럼 투명한 곳은 흐리지 않는다 -->
+  <layerRules>
+    <layerRule namespace="sekai-panel" blur="yes" />
+    <layerRule namespace="sekai-menu" blur="yes" />
+    <layerRule namespace="sekai-popup" blur="yes" />
+    <layerRule namespace="sekai-toast" blur="yes" />
+    <layerRule namespace="sekai-switcher" blur="yes" />
+    <layerRule namespace="sekai-osd" blur="yes" />
+    <layerRule namespace="sekai-snap" blur="yes" />
+    <layerRule namespace="sekai-snapbar" blur="yes" />
+    <layerRule namespace="launcher" blur="yes" />
+  </layerRules>
 
   <placement>
     <policy>center</policy>

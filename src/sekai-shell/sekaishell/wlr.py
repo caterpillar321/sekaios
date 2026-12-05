@@ -13,6 +13,7 @@ sekai-panel 의 Hypr 클래스·wm.X11Hypr 와 같은 모양(query / dispatch / 
 """
 import hashlib
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -21,8 +22,12 @@ import gi
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib  # noqa: E402
 
-from pywayland.client import Display  # noqa: E402
-from pywayland.protocol.wayland import WlSeat  # noqa: E402
+# labwc 세션에서만 쓰는 선택 기능 — python3-pywayland (+ python3-cffi-backend) 가 있어야 한다
+try:
+    from pywayland.client import Display  # noqa: E402
+    from pywayland.protocol.wayland import WlSeat  # noqa: E402
+except ImportError as e:                       # Hyprland(WorldLink) 세션은 이 모듈을 안 부른다
+    raise RuntimeError(f"pywayland 가 없어 labwc 통신 층을 못 씁니다: {e}") from e
 
 MIN_WS = {"id": -99, "name": "special:min"}
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -47,7 +52,10 @@ def _modules():
     if not os.path.isfile(os.path.join(pkg, ".done")):
         import shutil
         import tempfile
-        from pywayland.scanner import Protocol
+        try:
+            from pywayland.scanner import Protocol
+        except ImportError as e:
+            raise RuntimeError(f"pywayland 바인딩 생성기가 없습니다: {e}") from e
         os.makedirs(out, exist_ok=True)
         tmp = tempfile.mkdtemp(dir=out)               # 여러 프로세스가 동시에 만들어도 반쪽짜리가 안 보이게
         try:
@@ -80,9 +88,12 @@ def _modules():
             shutil.rmtree(tmp, ignore_errors=True)
     if out not in sys.path:
         sys.path.insert(0, out)
-    from sekaipywl.wlr_foreign_toplevel_management_unstable_v1 import ZwlrForeignToplevelManagerV1
-    from sekaipywl.sekai_shell_unstable_v1 import SekaiShellV1
-    from sekaipywl.ext_workspace_v1 import ExtWorkspaceManagerV1
+    try:                                       # 위에서 만든 바인딩 (~/.cache/sekai/pywl)
+        from sekaipywl.wlr_foreign_toplevel_management_unstable_v1 import ZwlrForeignToplevelManagerV1
+        from sekaipywl.sekai_shell_unstable_v1 import SekaiShellV1
+        from sekaipywl.ext_workspace_v1 import ExtWorkspaceManagerV1
+    except ImportError as e:
+        raise RuntimeError(f"웨이랜드 규약 바인딩을 못 불러옴 ({out}): {e}") from e
     return ZwlrForeignToplevelManagerV1, SekaiShellV1, ExtWorkspaceManagerV1
 
 
@@ -461,7 +472,7 @@ class WlrHypr:
             elif verb == "exec":
                 subprocess.Popen(["sh", "-c", arg], start_new_session=True,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            elif verb == "exit":
+            elif verb == "exit" and shutil.which("labwc"):
                 subprocess.Popen(["labwc", "--exit"])
             self.d.flush()
         except Exception:

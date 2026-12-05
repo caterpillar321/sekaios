@@ -7,6 +7,7 @@ sysutil.hyprctl·keyword 가 Hyprland 밖이면 여기로 온다 (docs/design/la
 """
 import json
 import re
+import shutil
 import subprocess
 
 TRANSFORMS = ["normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270"]
@@ -20,6 +21,8 @@ def active():
 
 
 def _randr_json():
+    if not shutil.which("wlr-randr"):          # labwc 세션에서만 쓰는 선택 도구
+        return []
     try:
         out = subprocess.run(["wlr-randr", "--json"], capture_output=True, text=True, timeout=5).stdout
         return json.loads(out or "[]")
@@ -97,7 +100,7 @@ def keyword_monitor(value):
     if not parts or not parts[0]:
         return False
     name = _connector(parts[0])
-    if not name:
+    if not name or not shutil.which("wlr-randr"):
         return False
     cmd = ["wlr-randr", "--output", name]
     if len(parts) > 1 and parts[1] == "disable":

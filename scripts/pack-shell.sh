@@ -68,6 +68,8 @@ install -Dm644 "$SRC/settings.css"    "$STAGE/usr/share/sekai-shell/settings.css
 DIST="$STAGE/usr/lib/python3/dist-packages"
 mkdir -p "$DIST/sekaishell" "$DIST/sekaisettings/pages"
 for f in "$SRC/sekaishell"/*.py;          do install -Dm644 "$f" "$DIST/sekaishell/$(basename "$f")"; done
+# 셸이 말하는 웨이랜드 규약 XML (sekaishell.wlr 가 파이썬 바인딩을 만든다 — sekai-shell·ext-workspace·wlr-foreign-toplevel)
+for f in "$SRC/sekaishell/protocols"/*.xml; do install -Dm644 "$f" "$DIST/sekaishell/protocols/$(basename "$f")"; done
 for f in "$SRC/sekaisettings"/*.py;       do install -Dm644 "$f" "$DIST/sekaisettings/$(basename "$f")"; done
 for f in "$SRC/sekaisettings/pages"/*.py; do install -Dm644 "$f" "$DIST/sekaisettings/pages/$(basename "$f")"; done
 # 컴퓨터 관리 (sekai-admin)

@@ -1,0 +1,10 @@
+# SekaiOS — labwc 세션 환경 변수 (labwc 가 시작할 때 읽는다 — hyprland.conf 의 env 줄과 같은 값)
+XCURSOR_THEME=Sekai-Cursor-White
+XCURSOR_SIZE=24
+XDG_CONFIG_DIRS=/etc/xdg/sekai:/etc/xdg
+XDG_DATA_DIRS=/usr/share/sekai/data:/usr/local/share:/usr/share:/var/lib/flatpak/exports/share
+QT_QPA_PLATFORM=wayland
+GDK_BACKEND=wayland,x11
+MOZ_ENABLE_WAYLAND=1
+XKB_DEFAULT_LAYOUT=us
+XKB_DEFAULT_OPTIONS=korean:ralt_hangul,korean:rctrl_hanja
