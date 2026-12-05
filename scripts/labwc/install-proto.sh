@@ -5,7 +5,7 @@
 #   - sekai-session 이 ~/.config/sekai/compositor (없으면 /etc/sekai/compositor) 가 "labwc" 면 worldlink 대신 run 을 부르게
 #   되돌리기: /etc/sekai/compositor 를 지우면 다시 WorldLink (sekai-session 은 다음 셸 업데이트 때 원래대로 덮인다)
 set -eu
-DEBS=${1:?deb 폴더}; SESS=${2:?session 폴더}
+DEBS=$(readlink -f "${1:?deb 폴더}"); SESS=$(readlink -f "${2:?session 폴더}")
 
 # 백포트(libwayland ≥ 1.24, xkbcommon ≥ 1.8) — wlroots 0.20 이 요구
 if ! grep -rqs "trixie-backports" /etc/apt/sources.list /etc/apt/sources.list.d/; then

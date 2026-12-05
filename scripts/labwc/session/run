@@ -1,8 +1,10 @@
 #!/bin/sh
 # SekaiOS — labwc 시제품 합성기 실행 (sekai-session 이 worldlink 대신 부른다 — install-proto.sh 참고)
 #   sekai-session 이 정한 환경(언어·입력기·사용자 환경 변수·그래픽 카드 고르기)을 그대로 물려받는다.
-# hw-env.sh 가 고른 그래픽 카드 순서(aquamarine 용)를 wlroots 에도
-[ -n "${AQ_DRM_DEVICES:-}" ] && export WLR_DRM_DEVICES="$AQ_DRM_DEVICES"
+#   labwc 가 10초 안에 비정상으로 끝나면(첫 화면 전) WorldLink 로 다시 띄운다 — 시제품을 주력 PC 에서 시험할 때 안전하게.
+# hw-env.sh 가 고른 그래픽 카드 — 모니터가 꽂힌 카드만(SEKAI_AQ_SAFE) 있으면 그것을, 없으면 전체 순서를 wlroots 에도
+if [ -n "${SEKAI_AQ_SAFE:-}" ]; then export WLR_DRM_DEVICES="$SEKAI_AQ_SAFE"
+elif [ -n "${AQ_DRM_DEVICES:-}" ]; then export WLR_DRM_DEVICES="$AQ_DRM_DEVICES"; fi
 export XCURSOR_THEME="${XCURSOR_THEME:-Sekai-Cursor-White}" XCURSOR_SIZE="${XCURSOR_SIZE:-24}"
 export XDG_CONFIG_DIRS="/etc/xdg/sekai:/etc/xdg"
 export XDG_DATA_DIRS="/usr/share/sekai/data:/usr/local/share:/usr/share:/var/lib/flatpak/exports/share"
@@ -12,4 +14,14 @@ export XKB_DEFAULT_LAYOUT=us XKB_DEFAULT_OPTIONS="korean:ralt_hangul,korean:rctr
 export SEKAI_LAYER_BLUR="sekai-panel:sekai-menu:sekai-popup:sekai-toast:sekai-switcher:sekai-osd:sekai-snap:sekai-snapbar:launcher"
 CONF=/usr/share/sekai/labwc
 [ -d "$HOME/.config/sekai/labwc" ] && CONF="$HOME/.config/sekai/labwc"
-exec labwc -C "$CONF"
+UP="${XDG_RUNTIME_DIR:-/tmp}/sekai-session.up"
+rm -f "$UP"
+t0=$(date +%s)
+labwc -C "$CONF"
+rc=$?
+if [ $rc -ne 0 ] && [ ! -e "$UP" ] && [ $(( $(date +%s) - t0 )) -lt 10 ]; then
+    echo "labwc 가 바로 끝남 (rc=$rc) — WorldLink 로" >&2
+    unset WLR_DRM_DEVICES
+    exec worldlink
+fi
+exit $rc
