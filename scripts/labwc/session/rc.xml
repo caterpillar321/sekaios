@@ -119,6 +119,7 @@
 
     <!-- 창 -->
     <keybind key="W-q"><action name="Close" /></keybind>
+    <keybind key="A-space"><action name="SekaiWindowMenu" /></keybind>
     <keybind key="A-F4"><action name="Close" /></keybind>
     <keybind key="W-d"><action name="ToggleShowDesktop" /></keybind>
     <keybind key="A-Tab"><action name="NextWindow" /></keybind>
@@ -178,6 +179,8 @@
     <!-- 제목줄 두 번 누르기 = 최대화·복원 (윈도우와 같게) -->
     <context name="Title">
       <mousebind button="Left" action="DoubleClick"><action name="ToggleMaximize" /></mousebind>
+      <!-- 창 메뉴는 셸이 그린다 (sekai-shell 규약 window_menu — 셸이 없으면 labwc 창 메뉴) -->
+      <mousebind button="Right" action="Press"><action name="SekaiWindowMenu" /></mousebind>
     </context>
     <!-- Super + 끌기 = 옮기기 / 크기 -->
     <context name="Frame">
