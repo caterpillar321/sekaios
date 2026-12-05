@@ -564,3 +564,63 @@ def restart_sxhkd(only_if_needed=False):
                          start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError as e:
         dbg("[keybinds] sxhkd 다시 띄우기 실패", e)
+
+
+# ── labwc (rc.xml) ─────────────────────────────────────────────
+#   labwc 세션의 단축키도 같은 목록(hyprland.conf 의 bind 줄)을 기준으로 — 시스템 rc.xml 의 <keybind> 를
+#   키 조합으로 찾아 사용자가 바꾼 키로 갈아 끼우거나 빼고, 사용자 지정을 덧붙인다 (sekaishell/labwcconf.py 가 부른다)
+_LABWC_MODS = (("SUPER", "W"), ("CTRL", "C"), ("ALT", "A"), ("SHIFT", "S"))
+
+
+def to_labwc(c):
+    """"SUPER+SHIFT+left" → "W-S-Left" (labwc 키 이름)"""
+    sp = split(c)
+    if not sp:
+        return None
+    mods, key = sp
+    key = _X11_KEYS.get(key.lower(), key.lower() if len(key) == 1 else key)
+    return "-".join([l for m, l in _LABWC_MODS if m in mods] + [key])
+
+
+def from_labwc(k):
+    """"W-S-Left" → "SUPER+SHIFT+Left" (비교는 norm 으로)"""
+    parts = (k or "").split("-")
+    if len(parts) > 1 and parts[-1] == "":
+        parts = parts[:-2] + ["minus"]                 # "W--" 같은 꼴
+    key, mods = parts[-1], parts[:-1]
+    names = dict((l, m) for m, l in _LABWC_MODS)
+    if not key or any(m not in names for m in mods):
+        return ""
+    return combo({names[m] for m in mods}, key)
+
+
+def labwc_remap(keyboard, sec):
+    """rc.xml 의 <keyboard> 요소(ElementTree)를 사용자 설정대로 고친다"""
+    import xml.etree.ElementTree as ET
+    ents = entries()
+    if not claimed(sec, ents):
+        return
+    sec = clean_section(sec)
+    locked = _locked_combos(ents)
+    remap = {norm(e.id): c for e, c in bindings(sec, ents)
+             if e.custom is None and not e.lock and e.id in sec["changed"]}
+    taken = {norm(c) for c in remap.values() if c} | {norm(c["key"]) for c in sec["custom"] if c["key"]}
+    taken -= locked
+    for kb in list(keyboard.findall("keybind")):
+        n = norm(from_labwc(kb.get("key")))
+        if not n or kb.get("onRelease") == "yes":
+            continue                                   # Win 키 혼자(떼는 순간)는 그대로
+        if n in remap:
+            new = remap[n]
+            if not new or is_win_alone(new) or not to_labwc(new):
+                keyboard.remove(kb)                    # 끈 것
+            else:
+                kb.set("key", to_labwc(new))
+        elif n in taken:
+            keyboard.remove(kb)                        # 사용자가 이 키를 다른 데 줬다
+    for c in sec["custom"]:
+        k = c["key"] and norm(c["key"]) not in locked and not is_win_alone(c["key"]) and to_labwc(c["key"])
+        if k and c.get("command"):
+            el = ET.SubElement(keyboard, "keybind", {"key": k})
+            ET.SubElement(el, "action", {"name": "Execute", "command": c["command"]})
+            el.tail = "\n    "

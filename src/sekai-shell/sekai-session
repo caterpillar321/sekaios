@@ -104,8 +104,10 @@ run_labwc() {
     # hw-env.sh 가 고른 그래픽 카드(aquamarine 용 AQ_DRM_DEVICES)를 wlroots 에도 — 모니터가 꽂힌 카드만 있으면 그것을
     if [ -n "${SEKAI_AQ_SAFE:-}" ]; then WLR_DRM_DEVICES="$SEKAI_AQ_SAFE"
     else WLR_DRM_DEVICES="${AQ_DRM_DEVICES:-}"; fi
+    # 사용자 설정 폴더는 시스템 설정 + 설정 앱 값으로 매번 새로 만든다 (sekaishell/labwcconf.py — Hyprland 의 sekai.conf 처럼)
+    python3 -m sekaishell.labwcconf >/dev/null 2>&1
     conf=/usr/share/sekai/labwc
-    [ -d "$HOME/.config/sekai/labwc" ] && conf="$HOME/.config/sekai/labwc"
+    [ -f "$HOME/.config/sekai/labwc/rc.xml" ] && conf="$HOME/.config/sekai/labwc"
     if [ -n "$WLR_DRM_DEVICES" ]; then WLR_DRM_DEVICES="$WLR_DRM_DEVICES" labwc -C "$conf"; else labwc -C "$conf"; fi
 }
 run_wl() {

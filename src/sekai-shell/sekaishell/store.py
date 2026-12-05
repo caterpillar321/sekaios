@@ -405,7 +405,16 @@ class Store:
             fcntl.flock(lk, fcntl.LOCK_EX)
             atomic_write(CFG_FILE, text)
         self.write_hypr_fragment()
+        self.write_labwc_config()
         self.notify_panel()
+
+    def write_labwc_config(self):
+        """labwc 를 깐 기기면 ~/.config/sekai/labwc 도 다시 만든다 (sekaishell/labwcconf.py) — Hyprland 의 sekai.conf 와 같은 자리"""
+        try:
+            from sekaishell import labwcconf
+            labwcconf.generate(self)
+        except Exception as e:
+            dbg("labwc 설정을 만들지 못함", e)
 
     # ── 접근 ────────────────────────────────────────────
     def get(self, section, key=None, default=None):
@@ -421,6 +430,10 @@ class Store:
         self.save()
         if apply:
             self.apply_one(section, key, value)
+            if section in ("input", "appearance", "a11y", "keybinds"):
+                from sekaishell import labwcconf
+                if labwcconf.active():
+                    labwcconf.reconfigure()          # labwc 세션 — 다시 만든 설정을 바로 읽게
         for cb in self._listeners:
             try:
                 cb(section, key, value)
