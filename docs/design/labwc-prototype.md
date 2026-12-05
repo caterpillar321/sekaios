@@ -134,7 +134,14 @@
 | **옮기는 일 목록** | §5 표의 ③(우리 규약) 개수와 크기 | 아래 "알게 된 것" |
 
 **알게 된 것**
-- 애니메이션(patches/0003): 변환 노드 없이 labwc 안에서 버퍼·사각형의 크기·위치·투명도를 매 프레임 바꿔 열기·최소화·복원·닫기를 했다. 변환 노드가 wlroots·SceneFX 에 들어오면 라즈베리파이 PR 방식으로 바꾼다.
+- 애니메이션(patches/0003 → 0006 `src/sekai-anim.c`): 변환 노드 없이 트리 안의 그림 조각(버퍼·사각형·그림자·흐림)마다 위치·크기·투명도를 바꾼다 (SceneFX 기반 Mango 와 같은 방법).
+  - WorldLink 의 animations 설정과 같은 곡선(sekaiOut·sekaiIn·smooth cubic-bezier)과 시간. 메인 PC 에서 두 합성기를 화면 영역 연속 촬영으로 재어 맞췄다(2026-12-05):
+    열기 = 가장 가까운 화면 가장자리에서 미끄러져 들어옴 400ms + 나타남 500ms · 닫기 = 살짝 커졌다 85% 로 300ms + 사라짐 500ms (둘 다 WorldLink 와 ±30ms 안).
+    최대화·스냅·복원 = 옛 상자에서 새 상자로 400ms. 최소화·복원 = 85% 로 줄며 (WorldLink 엔 없음).
+    셸 화면 = 94% 에서 커지며 300ms / 96% 로 줄며 200ms, rc.xml `<layerRule animation="none|fade|slide-top">` 으로 예외.
+  - 진행은 출력 프레임마다(`handle_output_frame`), 모든 조각을 같은 기준점의 절대 좌표로 반올림해 조각 사이 틈이 없다.
+  - 닫기는 사라지는 순간의 트리를 복사해 움직인다. 앱이 빈 버퍼를 커밋해 스스로 내리는 경우(foot·GTK)는 상태 반영 전(`client_commit`)에 복사해야 내용이 남는다.
+  - 변환 노드(wlroots MR 5482)가 wlroots 0.21·SceneFX 에 들어오면 라즈베리파이 PR #3767 방식으로 바꾼다 — 그때까지 이 방식.
 - 메인 PC 첫 시도: python3-pywayland 가 python3-cffi-backend 를 안 끌어와 패널이 죽었다 → 패키지 의존성에 넣을 것. 패널이 없을 때도 세션은 떴다(안전장치 동작).
 - 설정 다시 읽기는 `labwc --reconfigure` 가 labwc 밖(SSH 등)에선 안 먹는다(LABWC_PID 필요) → 설정 앱은 labwc 에 SIGHUP 을 보낸다.
 - 셸의 통신 대역은 생각보다 쉽다. 패널의 Hyprland 통신은 query/dispatch/subscribe 세 가지라, X11 기본 화면 모드용 X11Hypr 와 같은 자리에 WlrHypr 를 끼우면 된다.

@@ -35,6 +35,13 @@
     <layerRule namespace="sekai-snap" blur="yes" />
     <layerRule namespace="sekai-snapbar" blur="yes" />
     <layerRule namespace="launcher" blur="yes" />
+    <!-- 셸 화면 애니메이션 (기본: 커지며 나타남 — hyprland.conf 의 layerrule animation / noanim 과 같게) -->
+    <layerRule namespace="sekai-desk" animation="none" />
+    <layerRule namespace="sekai-catcher" animation="none" />
+    <layerRule namespace="selection" animation="none" />
+    <layerRule namespace="sekai-snap" animation="fade" />
+    <layerRule namespace="sekai-snapbar" animation="slide-top" />
+    <layerRule namespace="sekai-uac-dim" animation="fade" />
   </layerRules>
 
   <placement>
