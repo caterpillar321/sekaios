@@ -246,10 +246,21 @@ def shell_lines(env=None):
     return "\n".join(out)
 
 
+def base_lines(env=None):
+    """sh 에서 eval 할 줄 — 지난번에 넣은 값을 걷어 내기만 (다시 얹지 않는다)"""
+    env = os.environ if env is None else env
+    out = []
+    for k, v in sorted(diff(dict(env), _restore(env)).items()):
+        out.append(f"unset {k}" if v is None else f"export {k}={shlex.quote(v)}")
+    return "\n".join(out)
+
+
 if __name__ == "__main__":
     import sys
     if sys.argv[1:2] == ["sh"]:
         print(shell_lines())
+    elif sys.argv[1:2] == ["base"]:
+        print(base_lines())
     else:
-        print("쓰는 법: python3 -m sekaishell.userenv sh", file=sys.stderr)
+        print("쓰는 법: python3 -m sekaishell.userenv sh|base", file=sys.stderr)
         sys.exit(2)

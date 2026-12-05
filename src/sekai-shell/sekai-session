@@ -61,12 +61,21 @@ export QT_IM_MODULES="wayland;ibus"
 #  store.publish_display. 누구나 쓰는 폴더라 셸 리디렉션으로 쓰지 않는다: 남이 둔 FIFO 에 막힌다)
 
 # ── 하드웨어 보정 (VMware 등) ─────────────────────────────
+#   greetd 는 세션 명령 전에 /etc/profile 을 읽어, profile.d/sekai-env.sh 가 사용자 환경 변수를 벌써 얹어 놓는다.
+#   그대로면 hw-env.sh 가 사용자가 정한 AQ_DRM_DEVICES 를 보고 자동 고르기를 건너뛰어, 그 값으로 죽어도 되돌아갈 자동 값이
+#   없다 (Z97, 2026-12-05). 먼저 걷어 내고 자동으로 고른 뒤 아래에서 다시 얹는다
+[ -n "${SEKAI_ENV_BASE:-}" ] && eval "$(python3 -m sekaishell.userenv base 2>/dev/null)"
 . /usr/lib/sekai/hw-env.sh
 
 # ── 환경 변수 (설정 → 환경 변수) ─────────────────────────
 #   시스템(/etc/environment.d/60-sekai-system.conf)·사용자(~/.config/environment.d/70-sekai-user.conf) 변수를 얹는다.
 #   위의 값들 다음이라 사용자가 고른 값이 이긴다 (세션이 쓰는 값은 sekaishell.userenv 가 막는다)
+#   그래픽 카드 고르기(AQ_DRM_DEVICES·AQ_FORCE_LINEAR_BLIT)를 사용자가 바꿨으면 자동 값을 기억해 둔다 — 그 값으로 합성기가
+#   바로 죽으면(예: Z97 의 GT710 nouveau 가 내장 그래픽이 그린 화면을 받다 죽음) 자동 값으로 한 번 더 띄운다 (아래)
+_auto_aq="${AQ_DRM_DEVICES-}" _auto_blit="${AQ_FORCE_LINEAR_BLIT-}"
 eval "$(python3 -m sekaishell.userenv sh 2>/dev/null)"
+_user_aq=""
+[ "${AQ_DRM_DEVICES-}" != "$_auto_aq" ] && _user_aq="${AQ_DRM_DEVICES-}"
 
 # 출력은 파일로 — 안 그러면 로그인 직후 Hyprland 시작 로그가 화면에 잠깐 찍힌다
 LOGDIR="${XDG_STATE_HOME:-$HOME/.local/state}/sekai"
@@ -84,21 +93,36 @@ s = Store(); s.write_hypr_fragment(); theme.apply_system(theme.mode_of(s.get("ap
 [ -n "${SEKAI_BASIC:-}" ] && exec /usr/lib/sekai/x11/start /usr/lib/sekai/x11/session
 # Hyprland 가 시작하자마자(10초 안) 비정상으로 끝나면 — 드라이버 문제 — 기본 화면 모드로 다시.
 #   세션이 한 번이라도 떴으면(hyprland.conf 의 exec-once 가 남기는 표시) 멀쩡한 것 — 빨리 로그아웃해도 되띄우지 않는다
+#   (NVIDIA 에선 정상 종료도 오류 코드를 낸다). 단 신호로 죽었으면(충돌 — 128 이상) 표시가 있어도 고장이다:
+#   exec-once 는 첫 화면을 내보내기 전에 돌아서, 첫 화면을 그리다 죽어도 표시는 남는다 (Z97, 2026-12-05)
 UP="${XDG_RUNTIME_DIR:-/tmp}/sekai-session.up"
-rm -f "$UP"
-started=$(date +%s)
-worldlink >"$LOGDIR/session.log" 2>&1
-rc=$?
-# 모니터 없는 카드까지 넘겨서(hw-env.sh) 바로 죽었으면 — 모니터가 꽂힌 카드만으로 한 번 더 (첫 기록은 따로 남긴다)
-if [ ! -e "$UP" ] && [ $rc -ne 0 ] && [ $(( $(date +%s) - started )) -lt 10 ] && [ -n "${SEKAI_AQ_SAFE:-}" ]; then
-    cp -f "$LOGDIR/session.log" "$LOGDIR/session-allgpu.log" 2>/dev/null
-    export AQ_DRM_DEVICES="$SEKAI_AQ_SAFE"
-    unset SEKAI_AQ_SAFE
+run_wl() {
+    rm -f "$UP"
     started=$(date +%s)
     worldlink >"$LOGDIR/session.log" 2>&1
     rc=$?
+}
+quick_fail() {
+    [ $rc -ne 0 ] && [ $(( $(date +%s) - started )) -lt 10 ] && { [ ! -e "$UP" ] || [ $rc -ge 128 ]; }
+}
+run_wl
+# 사용자가 고른 그래픽 카드로 바로 죽었으면 — 자동으로 고른 카드로 한 번 더 (첫 기록은 따로 남기고, 뜬 뒤 알린다)
+if quick_fail && [ -n "$_user_aq" ]; then
+    cp -f "$LOGDIR/session.log" "$LOGDIR/session-usergpu.log" 2>/dev/null
+    if [ -n "$_auto_aq" ]; then export AQ_DRM_DEVICES="$_auto_aq"; else unset AQ_DRM_DEVICES; fi
+    if [ -n "$_auto_blit" ]; then export AQ_FORCE_LINEAR_BLIT="$_auto_blit"; else unset AQ_FORCE_LINEAR_BLIT; fi
+    ( sleep 12; notify-send -a "SekaiOS" -i dialog-warning "고른 그래픽 카드로 화면을 띄우지 못했습니다" \
+        "환경 변수 AQ_DRM_DEVICES 대신 자동으로 고른 카드로 시작했습니다. 설정의 환경 변수에서 고치거나 지울 수 있습니다." ) >/dev/null 2>&1 &
+    run_wl
 fi
-if [ ! -e "$UP" ] && [ $rc -ne 0 ] && [ $(( $(date +%s) - started )) -lt 10 ]; then
+# 모니터 없는 카드까지 넘겨서(hw-env.sh) 바로 죽었으면 — 모니터가 꽂힌 카드만으로 한 번 더 (첫 기록은 따로 남긴다)
+if quick_fail && [ -n "${SEKAI_AQ_SAFE:-}" ] && [ "${AQ_DRM_DEVICES-}" != "$SEKAI_AQ_SAFE" ]; then
+    cp -f "$LOGDIR/session.log" "$LOGDIR/session-allgpu.log" 2>/dev/null
+    export AQ_DRM_DEVICES="$SEKAI_AQ_SAFE"
+    unset SEKAI_AQ_SAFE
+    run_wl
+fi
+if quick_fail; then
     export SEKAI_BASIC=1 SEKAI_BASIC_REASON=crash
     exec /usr/lib/sekai/x11/start /usr/lib/sekai/x11/session
 fi
