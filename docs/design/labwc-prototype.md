@@ -86,7 +86,7 @@
 |---|---|---|---|
 | 작업 표시줄 창 목록·활성화·최소화·최대화·닫기 | `clients`, socket2 openwindow/closewindow/activewindow, `focuswindow`, `sekaiminimize`, `sekaimaximize`, `killactive` | **wlr-foreign-toplevel-management** (목록·제목·app_id·활성·최소화·최대화·닫기·전체 화면). GTK 패널에서 쓰려면 파이썬 바인딩이 필요하다 (pywayland 또는 작은 C 도우미) | ① 표준 규약 |
 | 가상 데스크톱 | `workspace`, `movetoworkspace(silent)`, `renameworkspace`, `focusworkspaceoncurrentmonitor`, socket2 workspace* | **ext-workspace-v1** (목록·활성화·만들기·지우기·이름). 창을 다른 데스크톱으로 옮기는 건 표준에 없다 → rc.xml 동작(SendToDesktop)을 단축키로 하거나 우리 규약에 넣는다 | ①+③ |
-| 모니터 목록·해상도·배율·배치 | `monitors`, `keyword monitor` | **wlr-output-management** (wlr-randr·kanshi 와 같은 규약) | ① 표준 규약 |
+| 모니터 목록·해상도·배율·배치 | `monitors`, `keyword monitor` | **wlr-output-management** — ✓ sekaishell/wlrctl.py 가 wlr-randr 로 흉내(설정 › 디스플레이 동작), 로그인 때 outputs.py 가 저장값 적용 | ① 표준 규약 |
 | 화면 끄기 | `dpms` | **wlr-output-power-management** | ① |
 | 잠금 | sekai-lock (ext-session-lock 사용) | 그대로 된다 (labwc 지원) | ✓ |
 | 유휴 | swayidle | 그대로 된다 (ext-idle-notify) | ✓ |
@@ -134,6 +134,7 @@
 | **옮기는 일 목록** | §5 표의 ③(우리 규약) 개수와 크기 | 아래 "알게 된 것" |
 
 **알게 된 것**
+- 애니메이션(patches/0003): 변환 노드 없이 labwc 안에서 버퍼·사각형의 크기·위치·투명도를 매 프레임 바꿔 열기·최소화·복원·닫기를 했다. 변환 노드가 wlroots·SceneFX 에 들어오면 라즈베리파이 PR 방식으로 바꾼다.
 - 메인 PC 첫 시도: python3-pywayland 가 python3-cffi-backend 를 안 끌어와 패널이 죽었다 → 패키지 의존성에 넣을 것. 패널이 없을 때도 세션은 떴다(안전장치 동작).
 - 설정 다시 읽기는 `labwc --reconfigure` 가 labwc 밖(SSH 등)에선 안 먹는다(LABWC_PID 필요) → 설정 앱은 labwc 에 SIGHUP 을 보낸다.
 - 셸의 통신 대역은 생각보다 쉽다. 패널의 Hyprland 통신은 query/dispatch/subscribe 세 가지라, X11 기본 화면 모드용 X11Hypr 와 같은 자리에 WlrHypr 를 끼우면 된다.
