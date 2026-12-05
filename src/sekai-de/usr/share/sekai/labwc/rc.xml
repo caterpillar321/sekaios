@@ -146,37 +146,29 @@
     <keybind key="W-q"><action name="Close" /></keybind>
     <keybind key="A-space"><action name="SekaiWindowMenu" /></keybind>
     <keybind key="A-F4"><action name="Close" /></keybind>
-    <keybind key="W-d"><action name="ToggleShowDesktop" /></keybind>
-    <keybind key="A-Tab"><action name="NextWindow" /></keybind>
-    <keybind key="A-S-Tab"><action name="PreviousWindow" /></keybind>
-    <keybind key="W-Left"><action name="SnapToEdge" direction="left" combine="yes" /></keybind>
-    <keybind key="W-Right"><action name="SnapToEdge" direction="right" combine="yes" /></keybind>
-    <keybind key="W-Up"><action name="ToggleMaximize" /></keybind>
-    <keybind key="W-Down">
-      <!-- 윈도우 11: 최대화·스냅 상태면 풀고, 아니면 최소화 (query 를 여럿 두면 "또는") -->
-      <action name="If">
-        <query maximized="both" />
-        <query tiled="any" />
-        <then><action name="UnSnap" /></then>
-        <else><action name="Iconify" /></else>
-      </action>
-    </keybind>
+    <keybind key="W-d"><action name="Execute" command="sekai-ctl showdesktop" /></keybind>
+    <keybind key="A-Tab"><action name="Execute" command="sekai-ctl switch next" /></keybind>
+    <keybind key="A-S-Tab"><action name="Execute" command="sekai-ctl switch prev" /></keybind>
+    <keybind key="W-Left"><action name="Execute" command="sekai-ctl snap left" /></keybind>
+    <keybind key="W-Right"><action name="Execute" command="sekai-ctl snap right" /></keybind>
+    <keybind key="W-Up"><action name="Execute" command="sekai-ctl snap up" /></keybind>
+    <keybind key="W-Down"><action name="Execute" command="sekai-ctl snap down" /></keybind>
     <keybind key="W-S-Left"><action name="MoveToOutput" direction="left" /></keybind>
     <keybind key="W-S-Right"><action name="MoveToOutput" direction="right" /></keybind>
     <keybind key="W-f"><action name="ToggleFullscreen" /></keybind>
     <keybind key="F11"><action name="ToggleFullscreen" /></keybind>
 
     <!-- 데스크톱 -->
-    <keybind key="W-C-Left"><action name="GoToDesktop" to="left" wrap="no" /></keybind>
-    <keybind key="W-C-Right"><action name="GoToDesktop" to="right" wrap="no" /></keybind>
-    <keybind key="W-1"><action name="GoToDesktop" to="1" /></keybind>
-    <keybind key="W-2"><action name="GoToDesktop" to="2" /></keybind>
-    <keybind key="W-3"><action name="GoToDesktop" to="3" /></keybind>
-    <keybind key="W-4"><action name="GoToDesktop" to="4" /></keybind>
-    <keybind key="W-S-1"><action name="SendToDesktop" to="1" follow="no" /></keybind>
-    <keybind key="W-S-2"><action name="SendToDesktop" to="2" follow="no" /></keybind>
-    <keybind key="W-S-3"><action name="SendToDesktop" to="3" follow="no" /></keybind>
-    <keybind key="W-S-4"><action name="SendToDesktop" to="4" follow="no" /></keybind>
+    <keybind key="W-C-Left"><action name="Execute" command="sekai-ctl desktop prev" /></keybind>
+    <keybind key="W-C-Right"><action name="Execute" command="sekai-ctl desktop next" /></keybind>
+    <keybind key="W-1"><action name="Execute" command="sekai-ctl desktop go 1" /></keybind>
+    <keybind key="W-2"><action name="Execute" command="sekai-ctl desktop go 2" /></keybind>
+    <keybind key="W-3"><action name="Execute" command="sekai-ctl desktop go 3" /></keybind>
+    <keybind key="W-4"><action name="Execute" command="sekai-ctl desktop go 4" /></keybind>
+    <keybind key="W-S-1"><action name="Execute" command="sekai-ctl desktop move 1" /></keybind>
+    <keybind key="W-S-2"><action name="Execute" command="sekai-ctl desktop move 2" /></keybind>
+    <keybind key="W-S-3"><action name="Execute" command="sekai-ctl desktop move 3" /></keybind>
+    <keybind key="W-S-4"><action name="Execute" command="sekai-ctl desktop move 4" /></keybind>
 
     <!-- 화면 찍기 -->
     <keybind key="Print"><action name="Execute" command="sekai-screenshot" /></keybind>

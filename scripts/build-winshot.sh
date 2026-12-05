@@ -8,8 +8,10 @@ P="$(dirname "$SELF")"
 BR="$P/buildroot"
 SRC="$P/src/sekai-winshot"
 PKGDIR="$P/packages"
-VER="0.1.0-sekai1"
+VER="0.2.0-sekai1"   # 0.2: 표준 ext-image-copy-capture 경로 (labwc)
 PROTO=/usr/share/hyprland-protocols/protocols/hyprland-toplevel-export-v1.xml
+WP=/usr/share/wayland-protocols/staging
+EXT="ext-foreign-toplevel-list ext-image-capture-source ext-image-copy-capture"
 
 [ "$(id -u)" -eq 0 ] || { echo "E: sudo 로 실행하세요"; exit 1; }
 [ -x "$BR/bin/bash" ] || { echo "E: buildroot 없음 — 먼저 scripts/build-hypr.sh"; exit 1; }
@@ -22,7 +24,11 @@ chroot "$BR" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8 s
     cd /build/winshot
     wayland-scanner client-header $PROTO hyprland-toplevel-export-v1-client-protocol.h
     wayland-scanner private-code  $PROTO hyprland-toplevel-export-v1-protocol.c
-    gcc -O2 -Wall -Wextra -Werror -o sekai-winshot winshot.c hyprland-toplevel-export-v1-protocol.c \
+    for x in $EXT; do
+        wayland-scanner client-header $WP/\$x/\$x-v1.xml \$x-v1-client-protocol.h
+        wayland-scanner private-code  $WP/\$x/\$x-v1.xml \$x-v1-protocol.c
+    done
+    gcc -O2 -Wall -Wextra -Werror -o sekai-winshot winshot.c *-protocol.c \
         \$(pkg-config --cflags --libs wayland-client)
     strip sekai-winshot
 "
@@ -32,7 +38,8 @@ mkdir -p "$ST/DEBIAN" "$ST/usr/libexec/sekai" "$ST/usr/share/doc/sekai-winshot"
 install -m755 "$W/sekai-winshot" "$ST/usr/libexec/sekai/sekai-winshot"
 cat > "$ST/usr/share/doc/sekai-winshot/copyright" <<'EOF'
 sekai-winshot — part of SekaiOS.
-Uses the hyprland-toplevel-export-v1 protocol (hyprland-protocols, BSD-3-Clause).
+Uses the hyprland-toplevel-export-v1 protocol (hyprland-protocols, BSD-3-Clause) and the
+ext-foreign-toplevel-list / ext-image-capture-source / ext-image-copy-capture protocols (wayland-protocols, MIT).
 EOF
 cat > "$ST/DEBIAN/control" <<EOF
 Package: sekai-winshot
@@ -42,9 +49,10 @@ Maintainer: SekaiOS <sekai@localhost>
 Section: x11
 Priority: optional
 Depends: libwayland-client0
-Description: SekaiOS taskbar window preview capture helper
- Captures a single Hyprland window (hyprland-toplevel-export-v1) and prints
- a downscaled RGBA image, for the taskbar window previews.
+Description: SekaiOS window preview capture helper
+ Captures a single window and prints a downscaled RGBA image, for the taskbar
+ window previews and the task view. Uses hyprland-toplevel-export-v1 on
+ Hyprland and ext-image-copy-capture on other compositors (labwc).
 EOF
 mkdir -p "$PKGDIR"
 dpkg-deb --root-owner-group -b "$ST" "$PKGDIR/sekai-winshot_${VER}_amd64.deb" >/dev/null

@@ -111,6 +111,7 @@ class WlrHypr:
         self._next = 1
         self._on_event = None
         self.wlr = self.sekai = self.wsm = self.seat = None
+        self.outs, self._outs_pending = [], []   # 우리 규약이 알린 출력 (이름·상자·쓸 수 있는 상자)
         self.ws = []               # [{"h", "name", "active", "id"}] — 합성기가 알린 순서 (= labwc 의 데스크톱 순서)
         self.drag_win = None
         self.d = Display()
@@ -132,6 +133,9 @@ class WlrHypr:
             self.sekai.dispatcher["drag_motion"] = lambda _m, x, y: self._emit("sekaidrag", f"move,{x},{y}")
             self.sekai.dispatcher["drag_end"] = self._s_drag_end
             self.sekai.dispatcher["window_menu"] = self._s_menu
+            # 출력마다 상자와 쓸 수 있는 상자(작업 표시줄 등 뺀 것) — monitors 의 이름·reserved 로 (스냅이 패널을 덮지 않게)
+            self.sekai.dispatcher["output"] = lambda _m, *o: self._outs_pending.append(o)
+            self.sekai.dispatcher["outputs_done"] = self._s_outputs_done
         elif "zwlr_foreign_toplevel_manager_v1" in found:
             n, v = found["zwlr_foreign_toplevel_manager_v1"]
             self.wlr = reg.bind(n, WlrMgr, min(v, 3))
@@ -168,7 +172,10 @@ class WlrHypr:
     @staticmethod
     def _blank(h):
         return {"h": h, "id": 0, "title": "", "app_id": "", "parent": 0, "state": 0, "geo": (0, 0, 0, 0, 0, 0, 0, 0),
-                "desktop": 1, "done": False, "box": None}
+                "desktop": 1, "done": False, "box": None, "extid": ""}
+
+    def _s_outputs_done(self, _m):
+        self.outs, self._outs_pending = self._outs_pending, []
 
     def _closed(self, n):
         w = self.wins.pop(n, None)
@@ -196,6 +203,8 @@ class WlrHypr:
         h.dispatcher["parent"] = lambda _h, p: w.__setitem__("parent", p)
         h.dispatcher["desktop"] = lambda _h, dk: w.__setitem__("desktop", dk)
         h.dispatcher["geometry"] = lambda _h, *g: w.__setitem__("geo", tuple(g))
+        # 창 캡처(미리보기·작업 보기)용 — ext-foreign-toplevel-list 핸들의 identifier (옛 labwc 는 안 보낸다)
+        h.dispatcher["toplevel_identifier"] = lambda _h, ident: w.__setitem__("extid", ident)
         pending = {}
 
         def on_state(_h, s):
@@ -340,6 +349,8 @@ class WlrHypr:
              "focusHistoryID": self.order.index(n) if n in self.order else len(self.order)}
         if w["parent"]:
             c["sekaiParent"] = "0x" + format(w["parent"], "x")
+        if w.get("extid"):
+            c["sekaiCaptureId"] = w["extid"]           # sekai-winshot ext:<이것> 으로 찍는다
         return c
 
     # ── Hyprland 모양 ──
@@ -360,6 +371,8 @@ class WlrHypr:
                           and not w["state"] & S_MINIMIZED)
                 res.append({"id": i + 1, "name": ws.get("name") or str(i + 1), "windows": cnt, "monitorID": 0})
             return res
+        if what == "monitors" and self.outs:
+            return self._monitors_from_outs()
         if what == "monitors":
             disp = Gdk.Display.get_default()
             a = self._active_desktop()
@@ -376,6 +389,24 @@ class WlrHypr:
             return {"int": 0, "custom": "0"}
         return []
 
+    def _monitors_from_outs(self):
+        """우리 규약의 출력(커넥터 이름·논리 상자·쓸 수 있는 상자) → hyprctl -j monitors 와 같은 모양.
+        배율은 같은 자리의 GDK 모니터에서 (width·height 는 Hyprland 처럼 픽셀)"""
+        disp = Gdk.Display.get_default()
+        gdk = []
+        for i in range(disp.get_n_monitors() if disp else 0):
+            m = disp.get_monitor(i)
+            gdk.append((m.get_geometry(), m.get_scale_factor()))
+        a = self._active_desktop()
+        res = []
+        for i, (name, x, y, w, h, ux, uy, uw, uh) in enumerate(self.outs):
+            sc = next((f for g, f in gdk if g.x == x and g.y == y), 1)
+            res.append({"id": i, "name": name, "description": name, "x": x, "y": y,
+                        "width": w * sc, "height": h * sc, "scale": float(sc), "transform": 0, "focused": i == 0,
+                        "activeWorkspace": {"id": a, "name": str(a)},
+                        "reserved": [ux - x, uy - y, (x + w) - (ux + uw), (y + h) - (uy + uh)]})
+        return res
+
     def _place(self, w, x=None, y=None, fw=None, fh=None):
         """셸의 상자(장식 포함)를 우리 규약의 내용 상자로 — resizewindowpixel 뒤 movewindowpixel 이 오는 순서를 모아서"""
         gx, gy, cw, ch, et, er, eb, el = w["geo"]
@@ -385,10 +416,34 @@ class WlrHypr:
         bw = bw if fw is None else fw
         bh = bh if fh is None else fh
         w["box"] = (bx, by, bw, bh)
-        w["h"].set_geometry(int(bx + el), int(by + et), max(1, int(bw - el - er)), max(1, int(bh - et - eb)))
-        GLib.timeout_add(300, lambda: w.__setitem__("box", None) or False)
+        # 같은 순간에 온 크기·위치(resizewindowpixel 뒤 movewindowpixel)를 한 번에 보낸다 — 따로 보내면 크기 바꾸기에
+        #   앱이 답하기 전에 위치만 바꾸는 요청이 와 labwc 가 가끔 옛 크기로 덮었다 (6번에 2번)
+        if not w.get("place_idle"):
+            w["place_idle"] = GLib.idle_add(self._place_flush, w)
+        if w.get("box_timer"):
+            GLib.source_remove(w["box_timer"])
+        w["box_timer"] = GLib.timeout_add(300, self._place_forget, w)
+
+    def _place_flush(self, w):
+        w["place_idle"] = 0
+        box = w.get("box")
+        if box and self.wins.get(w.get("id")) is w:       # 그사이 닫힌 창이면 보내지 않는다
+            _gx, _gy, _cw, _ch, et, er, eb, el = w["geo"]
+            bx, by, bw, bh = box
+            w["h"].set_geometry(int(bx + el), int(by + et), max(1, int(bw - el - er)), max(1, int(bh - et - eb)))
+            try:
+                self.d.flush()
+            except Exception:
+                pass
+        return False
+
+    def _place_forget(self, w):
+        w["box_timer"] = 0
+        w["box"] = None
+        return False
 
     def dispatch(self, cmd):
+        """hyprctl dispatch 흉내 — 한 것은 "ok", 모르는 명령은 "invalid dispatcher" (hyprctl 과 같은 답)"""
         cmd = cmd.strip()
         verb, _, arg = cmd.partition(" ")
         s = self.sekai is not None
@@ -438,7 +493,9 @@ class WlrHypr:
                         (w["h"].set_maximized if on else w["h"].unset_maximized)()
             elif verb == "fullscreen":
                 _n, w = self._active()
-                if w and s:
+                if w and s and arg.strip() == "1":       # Hyprland 의 fullscreen 1 = 최대화
+                    w["h"].set_maximized(0 if w["state"] & S_MAXIMIZED else 1)
+                elif w and s:
                     w["h"].set_fullscreen(0 if w["state"] & S_FULLSCREEN else 1)
             elif verb in ("closewindow", "killactive"):
                 _n, w = self._find(arg) if verb == "closewindow" else self._active()
@@ -474,9 +531,12 @@ class WlrHypr:
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             elif verb == "exit" and shutil.which("labwc"):
                 subprocess.Popen(["labwc", "--exit"])
+            else:
+                return "invalid dispatcher"      # hyprctl 과 같게 — 셸이 다른 길로 간다
             self.d.flush()
         except Exception:
-            pass
+            return "error"
+        return "ok"
 
     def _switch(self, n):
         if self.wsm is not None and 1 <= n <= len(self.ws):

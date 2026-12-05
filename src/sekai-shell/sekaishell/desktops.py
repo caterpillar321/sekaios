@@ -119,7 +119,28 @@ def hyprland():
     return bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"))
 
 
+# Hyprland 가 아닌 합성기(labwc)에서는 패널이 만든 흉내층(sekaishell.wlr.WlrHypr — ext-workspace·우리 규약)으로 간다.
+#   데스크톱 이름 규칙(keyword workspace)·여러 명령 묶기(--batch)·cursorpos 는 그쪽에 없어 그냥 넘긴다.
+_backend = None
+
+
+def use_backend(hypr):
+    """패널이 부른다 — hyprctl 대신 쓸 dispatch(cmd)·query(what) 를 가진 것"""
+    global _backend
+    _backend = hypr
+
+
+def _ctl_backend(args, js):
+    if args and args[0] == "dispatch":
+        return _backend.dispatch(" ".join(str(a) for a in args[1:])) or ""
+    if js and args:
+        return _backend.query(str(args[0]))
+    return None if js else ""
+
+
 def _ctl(*args, js=False):
+    if _backend is not None and not hyprland():
+        return _ctl_backend(args, js)
     cmd = ["hyprctl"] + (["-j"] if js else []) + [str(a) for a in args]
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=3).stdout
@@ -149,6 +170,10 @@ class Live:
         self.others = set()   # 다른 모니터들이 보여 주는 워크스페이스
         self.mon_of = {}      # 보이는 워크스페이스 → 모니터 이름
         self.focused_mon = None
+        # labwc: 데스크톱은 모든 모니터가 함께 쓰고 개수는 합성기가 정한다 (ext-workspace) — 그 개수를 그대로
+        self.fixed = None
+        if _backend is not None and not hyprland():
+            self.fixed = len(_ctl("workspaces", js=True) or []) or None
         for w in _ctl("workspaces", js=True) or []:
             if isinstance(w, dict) and isinstance(w.get("id"), int) and w["id"] > 0:
                 self.ws[w["id"]] = w
@@ -165,7 +190,7 @@ class Live:
     def desk(self, names):
         """지금 데스크톱 — 데스크톱(1~N)을 보여 주는 모니터의 것. 둘째 모니터에 초점이 있어도
         (그 모니터는 N+1 번이나 데스크톱 번호 밖을 보여 준다) 데스크톱은 첫 모니터의 것이다"""
-        n = len(names)
+        n = self.fixed or len(names)
         cands = [w for w in [self.active, *sorted(self.others)] if isinstance(w, int) and 1 <= w <= n]
         return cands[0] if cands else self.active
 
@@ -174,6 +199,8 @@ class Live:
         (Win+Tab 에서 끌어 놓는 등 다른 길로 생긴 것도 목록에 나오게).
         다른 모니터가 보여 주는 워크스페이스는 뺀다 — Hyprland 는 모니터마다 제 워크스페이스를 가져서
         둘째 모니터는 N+1 번을 보여 준다. 윈도우의 데스크톱처럼 셈하면 모니터가 데스크톱으로 보인다"""
+        if self.fixed:
+            return self.fixed
         n = len(names)
         desk = self.desk(names)
         # 데스크톱을 보여 주지 않는 모니터의 워크스페이스는 세지 않는다 — 둘째 모니터에 초점이 있을 때
@@ -289,6 +316,8 @@ def step(d):
 def new(switch=True):
     """맨 뒤에 새 데스크톱 (Win+Ctrl+D 는 만들고 그리로 간다)"""
     live, names = Live(), load()
+    if live.fixed:
+        return Note("이 합성기(labwc)에서는 아직 데스크톱을 늘리거나 닫을 수 없습니다")
     n = live.count(names)
     if n >= MAX:
         return Note(f"데스크톱은 {MAX}개까지 만들 수 있습니다")
@@ -309,6 +338,8 @@ def new(switch=True):
 def remove(k=None):
     """데스크톱 k(없으면 지금 것)를 닫는다 — 창은 왼쪽 데스크톱으로 (첫 데스크톱이면 오른쪽 것과 합친다)"""
     live, names = Live(), load()
+    if live.fixed:
+        return Note("이 합성기(labwc)에서는 아직 데스크톱을 늘리거나 닫을 수 없습니다")
     n = live.count(names)
     cur, desk_mon = _desk(live, names)
     k = k or cur
@@ -382,7 +413,7 @@ def current():
 
 def handle(action, arg=""):
     """sekai-ctl desktop <action> [arg] — 화면 가운데에 보여 줄 글 (없으면 None, 안내 글이면 Note)"""
-    if not hyprland():
+    if not hyprland() and _backend is None:
         return Note("기본 화면 모드에서는 가상 데스크톱을 쓸 수 없습니다")
     try:
         if action == "next":

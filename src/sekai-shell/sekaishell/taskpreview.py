@@ -23,6 +23,15 @@ SPACING, PAD = 6, 8                # 카드 사이, 테두리 안쪽
 SHOW_DELAY, HIDE_DELAY = 350, 300  # ms — 올리고 잠시 뒤에 뜨고, 벗어나고 잠시 뒤에 닫힌다
 
 
+def winshot_target(addr, hypr=None):
+    """sekai-winshot 첫 인자 — Hyprland 는 창 주소(16진), labwc 등은 우리 규약이 알린 캡처 식별자(ext:…)"""
+    if hypr is not None and not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        c = next((c for c in (hypr.query("clients") or []) if c.get("address") == addr), None)
+        if c and c.get("sekaiCaptureId"):
+            return "ext:" + c["sekaiCaptureId"]
+    return addr.removeprefix("0x")
+
+
 def _title_of(c):
     return (c.get("title") or "").strip() or (c.get("class") or "?")
 
@@ -301,7 +310,7 @@ class TaskPreview(Gtk.Window):
             return
         sf = max(1, img.get_scale_factor())
         try:
-            proc = Gio.Subprocess.new([WINSHOT, addr.removeprefix("0x"), str(THUMB_W * sf), str(THUMB_H * sf)],
+            proc = Gio.Subprocess.new([WINSHOT, winshot_target(addr, self.hypr), str(THUMB_W * sf), str(THUMB_H * sf)],
                                       Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE)
         except GLib.Error as e:
             dbg("[preview] 찍기 실패", e)

@@ -1,0 +1,189 @@
+diff --git a/include/foreign-toplevel/foreign.h b/include/foreign-toplevel/foreign.h
+index bc22677..e33aa05 100644
+--- a/include/foreign-toplevel/foreign.h
++++ b/include/foreign-toplevel/foreign.h
+@@ -9,5 +9,7 @@ struct foreign_toplevel *foreign_toplevel_create(struct view *view);
+ void foreign_toplevel_set_parent(struct foreign_toplevel *toplevel,
+ 	struct foreign_toplevel *parent);
+ void foreign_toplevel_destroy(struct foreign_toplevel *toplevel);
++/* SekaiOS: ext-foreign-toplevel-list 핸들의 identifier (없으면 NULL) — 우리 규약이 창 캡처용으로 알린다 */
++const char *foreign_toplevel_ext_identifier(struct foreign_toplevel *toplevel);
+ 
+ #endif /* LABWC_FOREIGN_TOPLEVEL_H */
+diff --git a/include/sekai-shell.h b/include/sekai-shell.h
+index d6d19df..866fcf6 100644
+--- a/include/sekai-shell.h
++++ b/include/sekai-shell.h
+@@ -14,4 +14,6 @@ void sekai_shell_drag_motion(int x, int y);
+ void sekai_shell_drag_end(struct view *view, int x, int y, bool cancelled);
+ /* 셸에 창 메뉴를 보냈으면 true (셸이 없으면 false — 합성기 메뉴로) */
+ bool sekai_shell_window_menu(struct view *view, int x, int y);
++/* 출력·배치·쓸 수 있는 영역이 바뀌었을 때 — 셸이 스냅·배치에 쓴다 */
++void sekai_shell_outputs_changed(void);
+ #endif
+diff --git a/protocols/sekai-shell-unstable-v1.xml b/protocols/sekai-shell-unstable-v1.xml
+index c0f7e13..ef1ee89 100644
+--- a/protocols/sekai-shell-unstable-v1.xml
++++ b/protocols/sekai-shell-unstable-v1.xml
+@@ -92,6 +92,28 @@
+       <arg name="y" type="int"/>
+     </event>
+ 
++    <event name="output">
++      <description summary="an output and the area windows may use on it">
++        Sent for every usable output, followed by outputs_done. The client replaces its list of outputs
++        with the ones sent since the previous outputs_done. Sent on bind and whenever outputs, the layout
++        or a usable area (panels and other exclusive zones) change. All values are layout coordinates.
++        Shells use the usable area to snap and place windows without covering their own panels.
++      </description>
++      <arg name="name" type="string" summary="connector name, e.g. DP-1"/>
++      <arg name="x" type="int"/>
++      <arg name="y" type="int"/>
++      <arg name="width" type="int"/>
++      <arg name="height" type="int"/>
++      <arg name="usable_x" type="int"/>
++      <arg name="usable_y" type="int"/>
++      <arg name="usable_width" type="int"/>
++      <arg name="usable_height" type="int"/>
++    </event>
++
++    <event name="outputs_done">
++      <description summary="the list of outputs is complete"/>
++    </event>
++
+     <request name="set_magnifier">
+       <description summary="screen magnifier (accessibility)">
+         enabled 0 turns the magnifier off. scale is the zoom factor
+@@ -172,6 +194,15 @@
+       </description>
+     </event>
+ 
++    <event name="toplevel_identifier">
++      <description summary="identifier of the matching ext-foreign-toplevel-list handle">
++        The identifier of this window's ext_foreign_toplevel_handle_v1, so the client can capture it with
++        ext-image-copy-capture (window previews, task view). Sent once, before the first done. Empty if the
++        window has no such handle (for example windows hidden from the taskbar).
++      </description>
++      <arg name="identifier" type="string"/>
++    </event>
++
+     <request name="activate">
+       <description summary="focus and raise (unminimizing if needed)"/>
+     </request>
+diff --git a/src/foreign-toplevel/foreign.c b/src/foreign-toplevel/foreign.c
+index 4290ffd..ecfe49c 100644
+--- a/src/foreign-toplevel/foreign.c
++++ b/src/foreign-toplevel/foreign.c
+@@ -1,4 +1,5 @@
+ // SPDX-License-Identifier: GPL-2.0-only
++#include <wlr/types/wlr_ext_foreign_toplevel_list_v1.h>
+ #include "foreign-toplevel/foreign.h"
+ #include <assert.h>
+ #include "common/mem.h"
+@@ -42,3 +43,12 @@ foreign_toplevel_destroy(struct foreign_toplevel *toplevel)
+ 	ext_foreign_toplevel_finish(&toplevel->ext_toplevel);
+ 	free(toplevel);
+ }
++
++const char *
++foreign_toplevel_ext_identifier(struct foreign_toplevel *toplevel)
++{
++	if (!toplevel || !toplevel->ext_toplevel.handle) {
++		return NULL;
++	}
++	return toplevel->ext_toplevel.handle->identifier;
++}
+diff --git a/src/output.c b/src/output.c
+index 4fc2d95..2c5e87a 100644
+--- a/src/output.c
++++ b/src/output.c
+@@ -32,6 +32,7 @@
+ #include "config/rcxml.h"
+ #include "labwc.h"
+ #include "sekai-anim.h"
++#include "sekai-shell.h"
+ #include "layers.h"
+ #include "node.h"
+ #include "output-state.h"
+@@ -1265,6 +1266,7 @@ output_update_usable_area(struct output *output)
+ 		xwayland_update_workarea();
+ #endif
+ 		desktop_arrange_all_views();
++		sekai_shell_outputs_changed();   /* SekaiOS */
+ 	}
+ }
+ 
+@@ -1287,6 +1289,7 @@ output_update_all_usable_areas(bool layout_changed)
+ 		xwayland_update_workarea();
+ #endif
+ 		desktop_arrange_all_views();
++		sekai_shell_outputs_changed();   /* SekaiOS */
+ 	}
+ }
+ 
+diff --git a/src/sekai-shell.c b/src/sekai-shell.c
+index e62ec62..04b152c 100644
+--- a/src/sekai-shell.c
++++ b/src/sekai-shell.c
+@@ -5,7 +5,10 @@
+  * 정확한 배치, 끌기 알림(셸의 스냅 막대용), 제목줄 메뉴 요청, 돋보기 배율.
+  * 샌드박스 앱에는 server_global_filter 의 허용 목록에 없어 자동으로 숨겨진다.
+  */
++#include <wlr/types/wlr_output_layout.h>
+ #include "sekai-shell.h"
++#include "output.h"
++#include "foreign-toplevel/foreign.h"
+ #include "sekai-anim.h"
+ #include <assert.h>
+ #include <stdlib.h>
+@@ -123,6 +126,8 @@ send_all(struct window_res *r, bool first)
+ 	struct view *v = r->entry->view;
+ 	if (first) {
+ 		sekai_window_v1_send_id(r->resource, (uint32_t)v->creation_id);
++		const char *ident = foreign_toplevel_ext_identifier(v->foreign_toplevel);
++		sekai_window_v1_send_toplevel_identifier(r->resource, ident ? ident : "");
+ 	}
+ 	sekai_window_v1_send_title(r->resource, v->title ? v->title : "");
+ 	sekai_window_v1_send_app_id(r->resource, v->app_id ? v->app_id : "");
+@@ -513,6 +518,33 @@ shell_res_destroy(struct wl_resource *resource)
+ 	free(sc);
+ }
+ 
++/* 출력마다 이름·상자·쓸 수 있는 상자(작업 표시줄 등 뺀 것), 그리고 outputs_done */
++static void
++send_outputs(struct shell_client *sc)
++{
++	struct output *output;
++	wl_list_for_each(output, &server.outputs, link) {
++		if (!output_is_usable(output)) {
++			continue;
++		}
++		struct wlr_box box;
++		wlr_output_layout_get_box(server.output_layout, output->wlr_output, &box);
++		struct wlr_box u = output_usable_area_in_layout_coords(output);
++		sekai_shell_v1_send_output(sc->resource, output->wlr_output->name, box.x, box.y,
++			box.width, box.height, u.x, u.y, u.width, u.height);
++	}
++	sekai_shell_v1_send_outputs_done(sc->resource);
++}
++
++void
++sekai_shell_outputs_changed(void)
++{
++	struct shell_client *sc;
++	wl_list_for_each(sc, &clients, link) {
++		send_outputs(sc);
++	}
++}
++
+ static void
+ bind(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+ {
+@@ -530,6 +562,7 @@ bind(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+ 	wl_list_for_each(e, &entries, link) {
+ 		window_res_create(sc, e);
+ 	}
++	send_outputs(sc);
+ }
+ 
+ void

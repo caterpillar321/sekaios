@@ -2679,7 +2679,9 @@ def main():
     elif _layer.WAYLAND:
         # 다른 웨이랜드 합성기(labwc 시제품) — 표준 규약으로 흉내 (docs/design/labwc-prototype.md)
         from sekaishell.wlr import WlrHypr
+        from sekaishell import desktops as _desktops
         hypr = WlrHypr()
+        _desktops.use_backend(hypr)      # 데스크톱 기능도 hyprctl 대신 이것으로
     else:
         from sekaishell.wm import X11Hypr
         hypr = X11Hypr()
