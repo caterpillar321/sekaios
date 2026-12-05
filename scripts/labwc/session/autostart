@@ -1,6 +1,8 @@
 # SekaiOS — labwc 시제품 시작 프로그램 (hyprland.conf 의 exec-once 를 옮김)
 #   labwc 가 sh 로 돌린다. 오래 사는 것은 & 로 띄운다.
 touch "$XDG_RUNTIME_DIR/sekai-session.up"
+# 설정 앱에 저장된 모니터 배치·해상도·주사율·배율 (WorldLink 의 monitor 줄과 같은 값)
+python3 /usr/lib/sekai/labwc/outputs.py
 dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE \
     XDG_SESSION_DESKTOP LANG LANGUAGE XMODIFIERS QT_IM_MODULES XDG_CONFIG_DIRS XDG_DATA_DIRS
 systemctl --user stop graphical-session.target xdg-desktop-portal.service xdg-desktop-portal-gtk.service xdg-desktop-portal-wlr.service

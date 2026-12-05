@@ -91,8 +91,9 @@
   </regions>
 
   <keyboard>
-    <repeatRate>30</repeatRate>
-    <repeatDelay>400</repeatDelay>
+    <!-- WorldLink 과 같게 (hyprland.conf repeat_rate · repeat_delay) -->
+    <repeatRate>25</repeatRate>
+    <repeatDelay>600</repeatDelay>
 
     <!-- 셸 -->
     <keybind key="Super_L" onRelease="yes"><action name="Execute" command="sekai-ctl menu" /></keybind>
@@ -194,6 +195,12 @@
   </magnifier>
 
   <libinput>
+    <!-- 마우스: WorldLink 의 sensitivity -0.3 · adaptive (윈도우 포인터 속도 10단계쯤) -->
+    <device category="default">
+      <pointerSpeed>-0.3</pointerSpeed>
+      <accelProfile>adaptive</accelProfile>
+      <naturalScroll>no</naturalScroll>
+    </device>
     <device category="touchpad">
       <tap>yes</tap>
       <naturalScroll>yes</naturalScroll>

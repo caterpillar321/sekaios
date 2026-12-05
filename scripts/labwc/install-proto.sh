@@ -19,7 +19,8 @@ echo "깔림: labwc $(dpkg-query -W -f='${Version}' labwc) · wlroots $(dpkg-que
 
 install -d /usr/share/sekai/labwc /usr/lib/sekai/labwc /usr/share/themes/Sekai/labwc
 install -m644 "$SESS/rc.xml" "$SESS/autostart" /usr/share/sekai/labwc/
-install -m755 "$SESS/run" /usr/lib/sekai/labwc/run
+install -m755 "$SESS/run" "$SESS/outputs.py" /usr/lib/sekai/labwc/
+apt-get install -y -q wlr-randr python3-pywayland python3-cffi-backend >/dev/null
 cp "$SESS/themes/Sekai/labwc/"* /usr/share/themes/Sekai/labwc/
 
 # sekai-session: worldlink 를 부르는 줄만 바꾼다 (원본은 .orig-labwc 로)
