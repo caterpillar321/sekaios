@@ -76,6 +76,10 @@ def failure_reason(err, fallback="실패했습니다"):
 
 # ── Hyprland IPC ────────────────────────────────────────────
 def hyprctl(*args, js=False):
+    # Hyprland 가 아닌 wlroots 합성기(labwc 시제품)면 표준 도구로 흉내 — sekaishell.wlrctl
+    from . import wlrctl
+    if wlrctl.active():
+        return wlrctl.hyprctl([str(a) for a in args], js=js)
     cmd = ["hyprctl"]
     if js:
         cmd.append("-j")
