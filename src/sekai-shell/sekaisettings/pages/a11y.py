@@ -5,6 +5,7 @@
 hyprctl keyword 로 바로 걸고 ~/.config/hypr/sekai.conf 에도 적어 다음 로그인에도 남는다.
 돋보기·색 필터·화상 키보드의 단축키는 작업 표시줄이 받는다 (sekaishell/a11y.py).
 """
+import os
 import subprocess
 
 import gi
@@ -50,12 +51,18 @@ def build(store):
         icon=["format-text-larger", "zoom-in"], control=ctl)
 
     s = p.section("시각 효과")
-    row(s, "투명 효과", "창·작업 표시줄 뒤를 흐리게 보입니다 — 끄면 글자가 더 또렷합니다",
-        icon=["preferences-desktop-theme", "applications-graphics"],
-        control=switch(bool(a["blur"]), lambda v: store.set("appearance", "blur", v)))
-    row(s, "애니메이션 효과", "창이 열리고 닫힐 때 움직임",
-        icon=["preferences-desktop-effects", "applications-graphics"],
-        control=switch(bool(a["animations"]), lambda v: store.set("appearance", "animations", v)))
+    # 그래픽 가속 없이 CPU 로 그리면(SEKAI_SOFTWARE_RENDER) 합성기가 흐림·애니메이션을 끈다 — 스위치를 눌러도
+    #   아무 일 없는 것처럼 보이지 않게 꺼진 채 잠그고 이유를 적는다 (저장된 값은 그대로, 가속이 돌아오면 다시 따른다)
+    soft = bool(os.environ.get("SEKAI_SOFTWARE_RENDER"))
+    why = " — 그래픽 가속 없이 그리는 중이라 꺼져 있습니다 (설정 › 그래픽)"
+    sw_blur = switch(bool(a["blur"]) and not soft, lambda v: store.set("appearance", "blur", v))
+    sw_anim = switch(bool(a["animations"]) and not soft, lambda v: store.set("appearance", "animations", v))
+    for w in (sw_blur, sw_anim):
+        w.set_sensitive(not soft)
+    row(s, "투명 효과", "창·작업 표시줄 뒤를 흐리게 보입니다 — 끄면 글자가 더 또렷합니다" + (why if soft else ""),
+        icon=["preferences-desktop-theme", "applications-graphics"], control=sw_blur)
+    row(s, "애니메이션 효과", "창이 열리고 닫힐 때 움직임" + (why if soft else ""),
+        icon=["preferences-desktop-effects", "applications-graphics"], control=sw_anim)
 
     s = p.section("마우스 포인터")
     row(s, "크기", None, icon=["input-mouse", "preferences-desktop-peripherals"],

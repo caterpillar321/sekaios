@@ -263,12 +263,17 @@ def idle_times_follow_power(t):
 
     def idle():
         return t.sh("pgrep -a -x swayidle").out
+
+    def screen_off(sec):
+        # 화면 끄기 명령은 합성기마다 다르다 — WorldLink 는 hyprctl dpms, labwc 는 wlopm
+        s = idle()
+        return f"timeout {sec} hyprctl dispatch dpms off" in s or f"timeout {sec} wlopm --off" in s
     fake_battery(t, 50, "Discharging")
-    t.expect(t.wait(lambda: "timeout 300 hyprctl dispatch dpms off" in idle() and "timeout 900 systemctl suspend" in idle(),
-                    15), f"배터리 — 화면 끄기 5분 · 절전 15분 ({idle()[:200]})")
+    t.expect(t.wait(lambda: screen_off(300) and "timeout 900 systemctl suspend" in idle(), 15),
+             f"배터리 — 화면 끄기 5분 · 절전 15분 ({idle()[:200]})")
     fake_battery(t, 50, "Charging")
-    t.expect(t.wait(lambda: "timeout 600 hyprctl dispatch dpms off" in idle() and "systemctl suspend" not in idle(),
-                    15), f"전원 연결 — 화면 끄기 10분 · 절전 안 함 ({idle()[:200]})")
+    t.expect(t.wait(lambda: screen_off(600) and "systemctl suspend" not in idle(), 15),
+             f"전원 연결 — 화면 끄기 10분 · 절전 안 함 ({idle()[:200]})")
 
 
 # ── 터치패드 · Fn 키 ──

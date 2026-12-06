@@ -75,6 +75,17 @@ def toggle_animations(t):
     open_page(t, "a11y")
     time.sleep(2)
     before = anim()
+    # 그래픽 가속이 없으면(시험 VM 등 SEKAI_SOFTWARE_RENDER) 합성기가 애니메이션을 끄고, 설정은 스위치를 잠그고
+    #   이유를 적는다 — 그 안내가 보이는지만 본다
+    soft = t.sh("tr '\\0' '\\n' < /proc/$(pgrep -nx labwc || pgrep -nx worldlink || pgrep -nx Hyprland)/environ"
+                " 2>/dev/null | grep -c '^SEKAI_SOFTWARE_RENDER=.'").out.strip() not in ("", "0")
+    if soft:
+        t.note("CPU 렌더링 — 애니메이션은 합성기가 끈다")
+        t.expect(t.wait(lambda: t.ui.find(app="sekai-settings", name_re="그래픽 가속 없이"), 5),
+                 "애니메이션 줄에 '그래픽 가속 없이 그리는 중이라 꺼져 있습니다' 안내")
+        t.expect(before in (0, None), f"합성기 애니메이션이 꺼져 있다 ({before})")
+        t.sh("pkill -f /usr/bin/sekai-setting[s]; true")
+        return
     sw = t.ui.find(app="sekai-settings", role="toggle button", all=True) or []
     t.note(f"스위치 {len(sw)}개 보임")
     # 애니메이션 효과 줄의 스위치 — 라벨 옆(같은 높이)에서 가장 가까운 스위치
