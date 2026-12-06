@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<!-- 로그인 화면엔 메뉴가 없다 (labwc 기본 메뉴의 "끝내기" 등을 막는다) -->
+<openbox_menu>
+  <menu id="root-menu" label="" />
+  <menu id="client-menu" label="" />
+</openbox_menu>

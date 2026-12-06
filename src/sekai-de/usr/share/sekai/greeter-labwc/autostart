@@ -1,0 +1,5 @@
+# SekaiOS — 로그인 화면·처음 설정: 사용자 디스플레이 배치(있으면) → 앱(SEKAI_GREETER_APP: sekai-greeter 또는
+#   sekai-oobe — sekai-greeter-session 이 정한다) → 끝나면 표시하고 labwc 끝내기
+[ -f "${SEKAI_GREETER_MONITORS:-/nonexistent}" ] && python3 -m sekaishell.wlrctl monitors "$SEKAI_GREETER_MONITORS"
+case "${SEKAI_GREETER_APP:-}" in sekai-oobe) app=sekai-oobe ;; *) app=sekai-greeter ;; esac
+sh -c "$app; touch \"\$XDG_RUNTIME_DIR/sekai-greeter.done\"; labwc --exit" &

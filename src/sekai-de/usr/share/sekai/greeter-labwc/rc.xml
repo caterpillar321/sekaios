@@ -1,0 +1,37 @@
+<?xml version="1.0"?>
+<!--
+  SekaiOS — 로그인 화면(sekai-greeter)용 labwc 설정 (sekai-greeter-session 이 compositor = labwc 면 쓴다)
+  greeter/hyprland.conf 와 같은 일. 로그인 화면에서는 아무 단축키·메뉴도 열리면 안 된다 —
+  labwc 는 단축키·마우스 동작이 하나도 없으면 기본값(터미널 열기 등)을 쓰므로, 해가 없는 것을 하나씩 둔다.
+-->
+<labwc_config>
+  <core>
+    <gap>0</gap>
+  </core>
+  <theme>
+    <name>Sekai</name>
+    <cornerRadius>8</cornerRadius>
+    <dropShadows>no</dropShadows>
+  </theme>
+  <keyboard>
+    <!-- 기본 단축키를 막는 자리표시 -->
+    <keybind key="XF86Launch9"><action name="None" /></keybind>
+    <repeatRate>25</repeatRate>
+    <repeatDelay>600</repeatDelay>
+  </keyboard>
+  <mouse>
+    <!-- 기본 마우스 동작(바탕 오른쪽 클릭 메뉴 등)을 막는다 -->
+    <context name="Client">
+      <mousebind button="Left" action="Press"><action name="Focus" /></mousebind>
+    </context>
+  </mouse>
+  <libinput>
+    <device category="default">
+      <pointerSpeed>-0.3</pointerSpeed>
+      <accelProfile>adaptive</accelProfile>
+    </device>
+    <device category="touchpad">
+      <tap>yes</tap>
+    </device>
+  </libinput>
+</labwc_config>

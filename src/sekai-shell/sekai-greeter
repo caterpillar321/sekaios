@@ -13,6 +13,7 @@ import json
 import os
 import pwd
 import re
+import signal
 import stat
 import subprocess
 import sys
@@ -281,12 +282,22 @@ def apply_keyboard(kb):
             for k, v in seq:        # 빈 값은 인자로 따로 넘겨야 한다 (--batch 는 빈 값을 못 넣는다)
                 subprocess.run(["hyprctl", "keyword", "input:" + k, v], timeout=3,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif os.environ.get("SEKAI_LABWC_CONF") and os.environ.get("LABWC_PID"):
+            # labwc — 실행 폴더의 environment 의 XKB 줄을 바꾸고 다시 읽게 (sekai-greeter-session 이 복사해 둔 것)
+            path = os.path.join(os.environ["SEKAI_LABWC_CONF"], "environment")
+            with open(path, encoding="utf-8") as f:
+                lines = [ln for ln in f.read().splitlines() if not ln.startswith("XKB_DEFAULT_")]
+            lines += [f"XKB_DEFAULT_LAYOUT={kb['kb_layout']}", f"XKB_DEFAULT_VARIANT={kb['kb_variant']}",
+                      f"XKB_DEFAULT_OPTIONS={kb['kb_options']}"]
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("\n".join(lines) + "\n")
+            os.kill(int(os.environ["LABWC_PID"]), signal.SIGHUP)
         elif os.environ.get("DISPLAY"):                               # 기본 화면 모드 (X11)
             cmd = ["setxkbmap", "-layout", kb["kb_layout"], "-variant", kb["kb_variant"], "-option", ""]
             if kb["kb_options"]:
                 cmd += ["-option", kb["kb_options"]]
             subprocess.run(cmd, timeout=3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, ValueError, subprocess.SubprocessError):
         pass
 
 

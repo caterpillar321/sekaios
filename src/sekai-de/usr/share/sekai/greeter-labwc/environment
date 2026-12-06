@@ -1,0 +1,5 @@
+# SekaiOS — 로그인 화면 labwc 환경 변수 (greeter/hyprland.conf 의 env 줄과 같은 값)
+XCURSOR_THEME=Sekai-Cursor-White
+XCURSOR_SIZE=24
+XKB_DEFAULT_LAYOUT=us
+XKB_DEFAULT_OPTIONS=korean:ralt_hangul,korean:rctrl_hanja

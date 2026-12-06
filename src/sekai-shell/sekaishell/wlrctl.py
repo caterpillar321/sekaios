@@ -141,3 +141,24 @@ def hyprctl(args, js=False):
     if args[0] == "keyword" and len(args) >= 3 and args[1] == "monitor":
         return "ok" if keyword_monitor(" ".join(args[2:])) else "error"
     return None if js else ""
+
+
+def apply_monitor_lines(text):
+    """Hyprland 의 "monitor = …" 줄들(로그인 화면이 쓰는 사용자 디스플레이 배치)을 wlr-randr 로 — 적용한 줄 수"""
+    n = 0
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if line.startswith("monitor") and "=" in line and keyword_monitor(line.split("=", 1)[1].strip()):
+            n += 1
+    return n
+
+
+if __name__ == "__main__":
+    # python3 -m sekaishell.wlrctl monitors <파일> — labwc 로그인 화면의 autostart 가 부른다
+    import sys
+    if len(sys.argv) == 3 and sys.argv[1] == "monitors":
+        try:
+            with open(sys.argv[2], encoding="utf-8") as f:
+                apply_monitor_lines(f.read())
+        except OSError:
+            pass
