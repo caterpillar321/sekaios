@@ -1,0 +1,125 @@
+diff --git a/include/scenefx/types/wlr_scene.h b/include/scenefx/types/wlr_scene.h
+index ac1bc49..e220bcb 100644
+--- a/include/scenefx/types/wlr_scene.h
++++ b/include/scenefx/types/wlr_scene.h
+@@ -156,6 +156,12 @@ struct wlr_scene_rect {
+ 	struct fx_corner_radii corners;
+ 	bool accepts_input;
+ 	struct clipped_region clipped_region;
++	/*
++	 * SekaiOS: 테두리 고리 — 0 보다 크면 이 사각형은 창 테두리다. 노드 상자에서 (ceil(폭) + 1) 논리 픽셀 들어간
++	 * 안쪽 상자를 화면 픽셀로 반올림하고(앱 내용과 같은 반올림 — 틈·겹침 없이 붙는다), 그 바깥에 정확히
++	 * max(1, round(폭 × 배율)) 화면 픽셀 두께의 고리를 그린다. corners 는 안쪽 상자의 모서리 반지름(논리)
++	 */
++	float sekai_ring;
+ };
+ 
+ /** A scene-graph node displaying a shadow */
+@@ -565,6 +571,9 @@ void wlr_scene_rect_set_corner_radii(struct wlr_scene_rect *rect, struct fx_corn
+ void wlr_scene_rect_set_clipped_region(struct wlr_scene_rect *rect,
+ 		struct clipped_region clipped_region);
+ 
++/** SekaiOS: 테두리 고리 폭(논리 픽셀) — 0 이면 보통 사각형 */
++void wlr_scene_rect_set_sekai_ring(struct wlr_scene_rect *rect, float width);
++
+ /**
+  * Change the color of an existing rectangle node.
+  *
+diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
+index 5db636f..183bc25 100644
+--- a/types/scene/wlr_scene.c
++++ b/types/scene/wlr_scene.c
+@@ -1,4 +1,5 @@
+ #include <assert.h>
++#include <math.h>
+ #include <drm_fourcc.h>
+ #include <pixman.h>
+ #include <stdio.h>
+@@ -328,8 +329,8 @@ static void scene_node_opaque_region(struct wlr_scene_node *node, int x, int y,
+ 
+ 	if (node->type == WLR_SCENE_NODE_RECT) {
+ 		struct wlr_scene_rect *scene_rect = wlr_scene_rect_from_node(node);
+-		if (scene_rect->color[3] != 1) {
+-			return;
++		if (scene_rect->color[3] != 1 || scene_rect->sekai_ring > 0) {
++			return;          // SekaiOS: 테두리 고리는 가운데가 비었다
+ 		}
+ 
+ 		pixman_region32_fini(opaque);
+@@ -989,6 +990,14 @@ void wlr_scene_rect_set_corner_radii(struct wlr_scene_rect *rect, struct fx_corn
+ 	scene_node_update(&rect->node, NULL);
+ }
+ 
++void wlr_scene_rect_set_sekai_ring(struct wlr_scene_rect *rect, float width) {
++	if (rect->sekai_ring == width) {
++		return;
++	}
++	rect->sekai_ring = width;
++	scene_node_update(&rect->node, NULL);
++}
++
+ void wlr_scene_rect_set_clipped_region(struct wlr_scene_rect *rect,
+ 		struct clipped_region clipped_region) {
+ 	if (fx_corner_radii_eq(rect->clipped_region.corners, clipped_region.corners) &&
+@@ -1998,6 +2007,61 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+ 		struct wlr_scene_rect *scene_rect = wlr_scene_rect_from_node(node);
+ 		struct fx_corner_radii rect_corners = scene_rect->corners;
+ 
++		if (scene_rect->sekai_ring > 0) {
++			// SekaiOS 테두리 고리: 안쪽 상자를 화면 픽셀로 반올림하고 그 바깥에 고정 두께
++			int m = (int)ceilf(scene_rect->sekai_ring) + 1;
++			struct wlr_box inner = {
++				.x = x + m, .y = y + m,
++				.width = scene_rect->width - 2 * m, .height = scene_rect->height - 2 * m,
++			};
++			if (inner.width <= 0 || inner.height <= 0) {
++				break;
++			}
++			transform_output_box(&inner, data);
++			int t = (int)lroundf(scene_rect->sekai_ring * data->scale);
++			if (t < 1) {
++				t = 1;
++			}
++			struct wlr_box outer = {
++				.x = inner.x - t, .y = inner.y - t,
++				.width = inner.width + 2 * t, .height = inner.height + 2 * t,
++			};
++			struct fx_corner_radii ci = rect_corners;
++			fx_corner_radii_transform(node_transform, &ci);
++			struct fx_corner_fradii fin = fx_corner_radii_scale(ci, data->scale);
++			// 모서리가 0 이어도 셰이더가 잘라 내기를 하게 아주 작은 값으로 (반지름이 모두 0 이면 잘라 내지 않는다)
++			const float eps = 0.001f;
++			fin.top_left = fmaxf(fin.top_left, eps);
++			fin.top_right = fmaxf(fin.top_right, eps);
++			fin.bottom_right = fmaxf(fin.bottom_right, eps);
++			fin.bottom_left = fmaxf(fin.bottom_left, eps);
++			struct fx_corner_fradii fout = {
++				fin.top_left > eps ? fin.top_left + t : eps,
++				fin.top_right > eps ? fin.top_right + t : eps,
++				fin.bottom_right > eps ? fin.bottom_right + t : eps,
++				fin.bottom_left > eps ? fin.bottom_left + t : eps,
++			};
++			struct fx_render_rounded_rect_options ring = {
++				.base = {
++					.box = outer,
++					.color = {
++						.r = scene_rect->color[0],
++						.g = scene_rect->color[1],
++						.b = scene_rect->color[2],
++						.a = scene_rect->color[3],
++					},
++					.clip = &render_region,
++				},
++				.corners = fout,
++				.clipped_region = {
++					.area = inner,
++					.corners = fin,
++				},
++			};
++			fx_render_pass_add_rounded_rect(fx_pass, &ring);
++			break;
++		}
++
+ 		fx_corner_radii_transform(node_transform, &rect_corners);
+ 
+ 		struct wlr_box rect_clipped_region_box = scene_rect->clipped_region.area;
