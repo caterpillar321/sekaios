@@ -40,6 +40,16 @@ already() {
 # 패키지별 손질 (소스 폴더에서 돈다)
 prepare() {
     case "$1" in
+        scenefx)
+            # SekaiOS 고침 (patches/scenefx/) — 모서리가 있는 한 점짜리 버퍼를 둥근 사각형으로 (창 아래 둥근 모서리)
+            local p
+            for p in /build/patches/scenefx/*.patch; do
+                [ -e "$p" ] || continue
+                patch -p1 --forward --no-backup-if-mismatch < "$p" > "$LOG/scenefx.patch.log" 2>&1 \
+                    || { tail -20 "$LOG/scenefx.patch.log"; die "패치 실패: $(basename "$p")"; }
+                say "패치: scenefx/$(basename "$p")"
+            done
+            ;;
         labwc)
             # SceneFX 연결 + ext-background-effect-v1 흐림 (labwc-blur, grigio — 원본 PR #3751, 0.20.3 기준)
             local p
