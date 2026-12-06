@@ -222,6 +222,7 @@ def fuzz(t):
     rnd = random.Random(7)
     apps = [("foot", "foot"), ("sekai-calc", "org.sekaios.Calculator"), ("sekai-notepad", NP)]
     bad = []
+    trace = []                                             # 동작 기록 — 어긋나면 직전 동작을 함께 보인다
     for step in range(60):
         cs = t.clients()
         cs = [c for c in cs if c.get("class") not in ("", "sekai-desk")]
@@ -229,31 +230,47 @@ def fuzz(t):
         if r < 0.2 and len(cs) < 6 or not cs:
             cmd, _ = rnd.choice(apps)
             t.sh(f"$(command -v sekai-hyprctl || echo hyprctl) dispatch exec {cmd} >/dev/null")
+            trace.append(f"{step}:열기 {cmd}")
             time.sleep(1.2)
         elif r < 0.3 and len(cs) > 2:
             c = rnd.choice(cs)
             t.sh(f"$(command -v sekai-hyprctl || echo hyprctl) dispatch closewindow address:{c['address']} >/dev/null")
+            trace.append(f"{step}:닫기 {c['class']}{'(최소화됨)' if c.get('sekaiMinimized') else ''}{'(최대화됨)' if is_max(c) else ''}")
             time.sleep(0.6)
         elif r < 0.55:
             c = rnd.choice(cs)
             t.sh(f"$(command -v sekai-hyprctl || echo hyprctl) dispatch sekaimaximize toggle,address:{c['address']} >/dev/null")
+            trace.append(f"{step}:최대화 {c['class']}@{c['address']}{'(최소화됨)' if c.get('sekaiMinimized') else ''}{'(최대화됨)' if is_max(c) else ''}")
             time.sleep(0.4)
         elif r < 0.8:
             c = rnd.choice(cs)
             t.sh(f"$(command -v sekai-hyprctl || echo hyprctl) dispatch sekaiminimize toggle,address:{c['address']} >/dev/null")
+            trace.append(f"{step}:최소화 {c['class']}{'(최소화됨)' if c.get('sekaiMinimized') else ''}{'(최대화됨)' if is_max(c) else ''}")
             time.sleep(0.4)
         else:
             c = rnd.choice(cs)
             t.sh(f"$(command -v sekai-hyprctl || echo hyprctl) dispatch focuswindow address:{c['address']} >/dev/null")
+            trace.append(f"{step}:초점 {c['class']}{'(최소화됨)' if c.get('sekaiMinimized') else ''}{'(최대화됨)' if is_max(c) else ''}")
             time.sleep(0.3)
         ws = t.hypr("activeworkspace") or {}
         mine = [c for c in t.clients() if c["workspace"]["id"] == ws.get("id") and not c.get("hidden")]
         if bool(ws.get("hasfullscreen")) != any(c["fullscreen"] for c in mine):
             bad.append(f"{step}: hasfullscreen={ws.get('hasfullscreen')} 창={[c['fullscreen'] for c in mine]}")
         time.sleep(0.3)                                    # 크기 애니메이션이 끝난 뒤
+        # 데스크톱마다 맨 앞의 최대화 창만 — 그 뒤의 최대화 창은 작업 영역 전체가 가려져 있어, wlroots 가 그리기 신호
+        #   (frame callback)를 보내지 않으니 앱이 새 크기로 다시 그리는 것을 보일 때까지 미룬다 (labwc · foot 확인:
+        #   가려진 채 최대화하면 옛 크기, 앞 창을 치우는 순간 맞는 크기 — 사용자 눈엔 늘 맞다)
+        front = {}
         for c in t.clients():
-            if is_max(c) and not c.get("hidden") and not c.get("sekaiMinimized") and not fits_work(t, c)[0]:
-                bad.append(f"{step}: 최대화 창 {c['class']} 이 작업 영역에 안 맞다 {c['at']} {c['size']} ≠ {work_box(t, c)}")
+            if is_max(c) and not c.get("hidden") and not c.get("sekaiMinimized"):
+                k = c["workspace"]["id"]
+                if k not in front or c.get("focusHistoryID", 99) < front[k].get("focusHistoryID", 99):
+                    front[k] = c
+        for c in front.values():
+            if not fits_work(t, c)[0]:
+                bad.append(f"{step}: 최대화 창 {c['class']} 이 작업 영역에 안 맞다 {c['at']} {c['size']} ≠ {work_box(t, c)}"
+                           f" — 직전 동작 {trace[-5:]} · 창들 "
+                           f"{[(w['class'][-7:], w['address'], w['at'], w['size'], is_max(w), bool(w.get('sekaiMinimized'))) for w in t.clients() if w.get('class') not in ('', 'sekai-desk')]}")
     t.sh("pkill -x foot; pkill -x sekai-notepad; pkill -f sekai-cal[c]; true")
     t.expect(not bad, f"작업 공간의 전체 화면 표시·최대화 창 자리가 맞다 (어긋남 {len(bad)}: {bad[:3]})")
 
