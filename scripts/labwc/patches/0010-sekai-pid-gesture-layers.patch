@@ -19,7 +19,7 @@ index 866fcf6..d1dfffb 100644
 +bool sekai_shell_gesture(const char *kind, uint32_t fingers, const char *direction);
  #endif
 diff --git a/protocols/sekai-shell-unstable-v1.xml b/protocols/sekai-shell-unstable-v1.xml
-index ef1ee89..b2cc5fa 100644
+index ef1ee89..deadb20 100644
 --- a/protocols/sekai-shell-unstable-v1.xml
 +++ b/protocols/sekai-shell-unstable-v1.xml
 @@ -38,7 +38,7 @@
@@ -27,11 +27,11 @@ index ef1ee89..b2cc5fa 100644
    </description>
  
 -  <interface name="sekai_shell_v1" version="1">
-+  <interface name="sekai_shell_v1" version="3">
++  <interface name="sekai_shell_v1" version="4">
      <description summary="shell integration manager">
        On bind, a window event is sent for every mapped window, followed by
        the window's initial state and a done event on each window.
-@@ -114,6 +114,17 @@
+@@ -114,6 +114,42 @@
        <description summary="the list of outputs is complete"/>
      </event>
  
@@ -46,19 +46,44 @@ index ef1ee89..b2cc5fa 100644
 +      <arg name="direction" type="string" summary="up, down, left or right"/>
 +    </event>
 +
++    <request name="query_layers" since="4">
++      <description summary="list the mapped layer-shell surfaces">
++        The compositor answers with one layer event per mapped layer surface, then layers_done.
++        For test harnesses and accessibility tools that need to find shell surfaces on screen.
++      </description>
++    </request>
++
++    <event name="layer" since="4">
++      <description summary="a mapped layer surface (answer to query_layers)">
++        Layout coordinates. layer: 0 background, 1 bottom, 2 top, 3 overlay.
++      </description>
++      <arg name="namespace" type="string"/>
++      <arg name="pid" type="int"/>
++      <arg name="output" type="string"/>
++      <arg name="layer" type="uint"/>
++      <arg name="x" type="int"/>
++      <arg name="y" type="int"/>
++      <arg name="width" type="int"/>
++      <arg name="height" type="int"/>
++    </event>
++
++    <event name="layers_done" since="4">
++      <description summary="all layer events for this query have been sent"/>
++    </event>
++
      <request name="set_magnifier">
        <description summary="screen magnifier (accessibility)">
          enabled 0 turns the magnifier off. scale is the zoom factor
-@@ -124,7 +135,7 @@
+@@ -124,7 +160,7 @@
      </request>
    </interface>
  
 -  <interface name="sekai_window_v1" version="1">
-+  <interface name="sekai_window_v1" version="3">
++  <interface name="sekai_window_v1" version="4">
      <description summary="a window, as seen by the shell">
        State events are atomically applied by the done event.
      </description>
-@@ -203,6 +214,14 @@
+@@ -203,6 +239,14 @@
        <arg name="identifier" type="string"/>
      </event>
  
@@ -144,19 +169,34 @@ index 6b488ed..63460ca 100644
  		seat->wlr_seat, event->time_msec, event->cancelled);
  }
 diff --git a/src/sekai-shell.c b/src/sekai-shell.c
-index 04b152c..9ef3584 100644
+index 04b152c..5fff185 100644
 --- a/src/sekai-shell.c
 +++ b/src/sekai-shell.c
-@@ -24,7 +24,7 @@
+@@ -6,8 +6,14 @@
+  * 샌드박스 앱에는 server_global_filter 의 허용 목록에 없어 자동으로 숨겨진다.
+  */
+ #include <wlr/types/wlr_output_layout.h>
++#include <scenefx/types/wlr_scene.h>
++#include <wlr/types/wlr_layer_shell_v1.h>
++#include <wlr/types/wlr_compositor.h>
+ #include "sekai-shell.h"
+ #include "output.h"
++#include "common/macros.h"
++#include "node.h"
++#include "layers.h"
+ #include "foreign-toplevel/foreign.h"
+ #include "sekai-anim.h"
+ #include <assert.h>
+@@ -24,7 +30,7 @@
  #include "workspaces.h"
  #include "sekai-shell-unstable-v1-protocol.h"
  
 -#define SEKAI_SHELL_VERSION 1
-+#define SEKAI_SHELL_VERSION 3   /* 2: sekai_window_v1.pid · 3: gesture */
++#define SEKAI_SHELL_VERSION 4   /* 2: sekai_window_v1.pid · 3: gesture · 4: query_layers */
  
  struct shell_client {
  	struct wl_resource *resource;
-@@ -128,6 +128,10 @@ send_all(struct window_res *r, bool first)
+@@ -128,6 +134,10 @@ send_all(struct window_res *r, bool first)
  		sekai_window_v1_send_id(r->resource, (uint32_t)v->creation_id);
  		const char *ident = foreign_toplevel_ext_identifier(v->foreign_toplevel);
  		sekai_window_v1_send_toplevel_identifier(r->resource, ident ? ident : "");
@@ -167,7 +207,51 @@ index 04b152c..9ef3584 100644
  	}
  	sekai_window_v1_send_title(r->resource, v->title ? v->title : "");
  	sekai_window_v1_send_app_id(r->resource, v->app_id ? v->app_id : "");
-@@ -574,3 +578,29 @@ sekai_shell_init(void)
+@@ -493,9 +503,43 @@ m_set_magnifier(struct wl_client *c, struct wl_resource *resource, uint32_t enab
+ 	}
+ }
+ 
++/* 4판: 떠 있는 레이어(셸 화면)마다 이름·pid·출력·층·자리·크기 — 시험 하네스·접근성 도구가 화면에서 찾게 */
++static void
++m_query_layers(struct wl_client *c, struct wl_resource *resource)
++{
++	struct output *output;
++	wl_list_for_each(output, &server.outputs, link) {
++		if (!output_is_usable(output)) {
++			continue;
++		}
++		for (size_t i = 0; i < ARRAY_SIZE(output->layer_tree); i++) {
++			struct wlr_scene_node *node;
++			wl_list_for_each(node, &output->layer_tree[i]->children, link) {
++				if (!node->enabled || !node->data) {
++					continue;
++				}
++				struct lab_layer_surface *layer = node_layer_surface_from_node(node);
++				struct wlr_layer_surface_v1 *ls = layer->scene_layer_surface->layer_surface;
++				if (!ls->surface->mapped) {
++					continue;
++				}
++				pid_t pid = -1;
++				wl_client_get_credentials(wl_resource_get_client(ls->resource), &pid, NULL, NULL);
++				int lx = 0, ly = 0;
++				wlr_scene_node_coords(&layer->scene_layer_surface->tree->node, &lx, &ly);
++				sekai_shell_v1_send_layer(resource, ls->namespace ? ls->namespace : "",
++					pid > 0 ? pid : 0, output->wlr_output->name, (uint32_t)i, lx, ly,
++					ls->surface->current.width, ls->surface->current.height);
++			}
++		}
++	}
++	sekai_shell_v1_send_layers_done(resource);
++}
++
+ static const struct sekai_shell_v1_interface shell_impl = {
+ 	.destroy = m_destroy,
+ 	.set_magnifier = m_set_magnifier,
++	.query_layers = m_query_layers,
+ };
+ 
+ static void
+@@ -574,3 +618,29 @@ sekai_shell_init(void)
  		wlr_log(WLR_ERROR, "sekai: failed to create sekai_shell_v1");
  	}
  }

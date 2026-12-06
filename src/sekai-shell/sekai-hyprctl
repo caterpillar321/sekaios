@@ -18,6 +18,35 @@ import sys
 sys.path.insert(0, "/usr/lib/python3/dist-packages")
 
 
+def exec_in_session(cmd):
+    """세션 안의 패널에게 실행을 부탁한다 (org.sekai.Shell.Exec) — 이 명령을 친 곳(SSH 등)의 자식이 되면 그래픽 세션
+    밖이라 인증 창이 그 앱의 인증을 맡지 않는다. 패널이 없으면 False (흉내층이 여기서 바로 띄운다)"""
+    import subprocess
+    try:
+        r = subprocess.run(["gdbus", "call", "--session", "--dest", "org.sekai.Shell", "--object-path", "/org/sekai/Shell",
+                            "--method", "org.sekai.Shell.Exec", cmd], capture_output=True, timeout=5)
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def settle(h, verb):
+    """요청이 합성기에 닿고 반영될 때까지 — 흉내층은 크기·위치를 GLib 의 idle 에서 모아 보내므로 그것을 돌리고,
+    크기·위치 요청이면 앱이 새 크기로 답할 때까지 잠깐 기다린다 (명령마다 새 프로세스라, 바로 끝나면 다음
+    명령이 아직 옛 크기를 보고 덮어쓴다)"""
+    import time
+    from gi.repository import GLib
+    ctx = GLib.MainContext.default()
+    end = time.monotonic() + (0.6 if verb in ("resizewindowpixel", "movewindowpixel") else 0.1)
+    while True:
+        while ctx.pending():
+            ctx.iteration(False)
+        h.d.roundtrip()
+        if time.monotonic() >= end:
+            break
+        time.sleep(0.03)
+
+
 def main(argv):
     if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
         os.execvp("hyprctl", ["hyprctl", *argv])
@@ -42,9 +71,12 @@ def main(argv):
     from sekaishell.wlr import WlrHypr
     h = WlrHypr()
     h.d.roundtrip()
+    if what == "dispatch" and len(args) > 2 and args[1] == "exec" and exec_in_session(" ".join(args[2:])):
+        print("ok")
+        return 0
     if what == "dispatch":
         r = h.dispatch(" ".join(args[1:]))
-        h.d.roundtrip()                    # 요청이 합성기에 닿게
+        settle(h, args[1] if len(args) > 1 else "")
         print(r or "")
         return 0 if r == "ok" else 1
     res = h.query(what)

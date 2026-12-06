@@ -2852,6 +2852,10 @@ def main():
         "Move": wm.move,                     # Win+Shift+화살표 — 타일링 모니터면 칸 옮기기, 자유 배치면 옆 모니터로
         "ShowDesktop": wm.show_desktop,
         "TaskView": toggle_taskview,
+        # 세션 안에서 명령 실행 — sekai-hyprctl dispatch exec 가 부른다 (Hyprland 의 dispatch exec 처럼 앱이 그래픽
+        #   세션에 속해야 인증 창(polkit)·로그인 세션 정보가 맞다). 같은 사용자의 세션 버스라 권한이 늘지 않는다
+        "Exec": lambda cmd: subprocess.Popen(["sh", "-c", cmd], start_new_session=True,
+                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) and None,
         "Power": panel.power_keys.handle,
         "Touchpad": touchpad_ctl,
         "KbdLight": kbd_light,

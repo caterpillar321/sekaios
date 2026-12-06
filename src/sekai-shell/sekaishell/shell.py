@@ -42,6 +42,7 @@ XML = """
       <arg type="s" name="arg" direction="in"/>
     </method>
     <method name="TaskView"/>
+    <method name="Exec"><arg type="s" name="command" direction="in"/></method>
     <method name="Tile">
       <arg type="s" name="action" direction="in"/>
       <arg type="s" name="monitor" direction="in"/>

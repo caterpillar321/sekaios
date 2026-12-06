@@ -48,7 +48,11 @@ def bar(c):
     w, _ = c["size"]
     top = c.get("sekaiTop", 34) or 34
     by = y - top // 2
-    return by, x + w - 19, x + w - 57, x + w - 95
+    if c.get("sekaiFrame"):
+        # labwc — 윈도우 11 단추(폭 46)가 바깥 상자 오른쪽 끝에 붙어 있다
+        fr = c["sekaiFrame"][0] + c["sekaiFrame"][2]
+        return by, fr - 23, fr - 69, fr - 115
+    return by, x + w - 19, x + w - 57, x + w - 95          # WorldLink 제목줄(hyprbars) — 단추 폭 38
 
 
 def is_max(c):

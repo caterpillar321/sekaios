@@ -13,6 +13,7 @@ sekai-panel 의 Hypr 클래스·wm.X11Hypr 와 같은 모양(query / dispatch / 
 """
 import hashlib
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -29,7 +30,6 @@ try:
 except ImportError as e:                       # Hyprland(WorldLink) 세션은 이 모듈을 안 부른다
     raise RuntimeError(f"pywayland 가 없어 labwc 통신 층을 못 씁니다: {e}") from e
 
-MIN_WS = {"id": -99, "name": "special:min"}
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _PROTOS = ["wlr-foreign-toplevel-management-unstable-v1.xml", "sekai-shell-unstable-v1.xml", "ext-workspace-v1.xml"]
 
@@ -112,6 +112,8 @@ class WlrHypr:
         self._on_event = None
         self.wlr = self.sekai = self.wsm = self.seat = None
         self.outs, self._outs_pending = [], []   # 우리 규약이 알린 출력 (이름·상자·쓸 수 있는 상자)
+        self.sekai_ver = 0
+        self._layers = None                      # query_layers 답을 모으는 중이면 목록
         self.ws = []               # [{"h", "name", "active", "id"}] — 합성기가 알린 순서 (= labwc 의 데스크톱 순서)
         self.drag_win = None
         self.d = Display()
@@ -127,8 +129,9 @@ class WlrHypr:
         if "wl_seat" in found:
             self.seat = reg.bind(found["wl_seat"][0], WlSeat, min(found["wl_seat"][1], 7))
         if "sekai_shell_v1" in found:
-            # 2판: 창의 pid · 3판: 터치패드 제스처 (옛 labwc 는 그 아래 — 아는 만큼만 묶는다)
-            self.sekai = reg.bind(found["sekai_shell_v1"][0], SekaiMgr, min(found["sekai_shell_v1"][1], 3))
+            # 2판: 창의 pid · 3판: 터치패드 제스처 · 4판: 셸 화면 목록 (옛 labwc 는 그 아래 — 아는 만큼만 묶는다)
+            self.sekai_ver = min(found["sekai_shell_v1"][1], 4)
+            self.sekai = reg.bind(found["sekai_shell_v1"][0], SekaiMgr, self.sekai_ver)
             self.sekai.dispatcher["window"] = self._s_new
             self.sekai.dispatcher["drag_begin"] = self._s_drag_begin
             self.sekai.dispatcher["drag_motion"] = lambda _m, x, y: self._emit("sekaidrag", f"move,{x},{y}")
@@ -137,6 +140,8 @@ class WlrHypr:
             # 출력마다 상자와 쓸 수 있는 상자(작업 표시줄 등 뺀 것) — monitors 의 이름·reserved 로 (스냅이 패널을 덮지 않게)
             self.sekai.dispatcher["output"] = lambda _m, *o: self._outs_pending.append(o)
             self.sekai.dispatcher["outputs_done"] = self._s_outputs_done
+            self.sekai.dispatcher["layer"] = lambda _m, *l: self._layers is not None and self._layers.append(l)
+            self.sekai.dispatcher["layers_done"] = lambda _m: setattr(self, "_layers_done", True)
             # 세 손가락 이상 쓸기 — WorldLink 의 sekaigesture 와 같은 꼴로 (패널의 on_gesture 가 받는다)
             self.sekai.dispatcher["gesture"] = lambda _m, kind, fingers, direction: self._emit(
                 "sekaigesture", f"{kind},{fingers},{direction}")
@@ -325,7 +330,24 @@ class WlrHypr:
 
     # ── 찾기 ──
     def _find(self, addr):
+        """Hyprland 의 창 지정 — address:0x… · 0x… · class:정규식 · initialclass: · title: · initialtitle: · pid: ·
+        activewindow (정규식은 hyprctl 처럼 부분 일치). 여럿이면 최근에 초점을 받은 창"""
         addr = (addr or "").strip()
+        if addr in ("activewindow", ""):
+            return self._active()
+        key, sep, val = addr.partition(":")
+        if sep and key in ("class", "initialclass", "title", "initialtitle", "pid"):
+            field = {"class": "app_id", "initialclass": "app_id", "title": "title", "initialtitle": "title"}.get(key)
+            try:
+                rx = re.compile(val) if field else None
+            except re.error:
+                return None, None
+            cands = [(n, w) for n, w in self.wins.items() if w["done"] and (
+                rx.search(w[field] or "") if field else str(w.get("pid") or "") == val.strip())]
+            if not cands:
+                return None, None
+            cands.sort(key=lambda nw: self.order.index(nw[0]) if nw[0] in self.order else len(self.order))
+            return cands[0]
         if addr.startswith("address:"):
             addr = addr[8:]
         try:
@@ -343,9 +365,13 @@ class WlrHypr:
     def _client(self, n, w):
         st = w["state"]
         x, y, cw, ch, et, er, eb, el = w["geo"]
-        ws = MIN_WS if st & S_MINIMIZED else {"id": w["desktop"], "name": str(w["desktop"])}
+        # 최소화는 창의 상태 (WorldLink sekai34 와 같게) — 창은 제 데스크톱에 그대로, 최소화는 sekaiMinimized 로
+        ws = {"id": w["desktop"], "name": str(w["desktop"])}
+        # Hyprland 와 같은 뜻 — at/size 는 내용 상자(제목줄·테두리 뺀 것), 제목줄은 그 위 sekaiTop 만큼.
+        #   셸(windows.py)·시험 하네스가 다 이 뜻으로 계산한다. 장식까지의 바깥 상자는 sekaiFrame
         c = {"address": "0x" + format(n, "x"), "mapped": True, "hidden": False,
-             "at": [x - el, y - et], "size": [cw + el + er, ch + et + eb],
+             "at": [x, y], "size": [cw, ch], "sekaiTop": et,
+             "sekaiFrame": [x - el, y - et, cw + el + er, ch + et + eb],
              "workspace": ws, "floating": True, "monitor": self._out_of(x + cw / 2, y + ch / 2),
              "class": w["app_id"], "title": w["title"],
              "initialClass": w["app_id"], "initialTitle": w["title"], "pid": w.get("pid") or 0, "xwayland": False,
@@ -357,6 +383,7 @@ class WlrHypr:
             c["sekaiParent"] = "0x" + format(w["parent"], "x")
         if w.get("extid"):
             c["sekaiCaptureId"] = w["extid"]           # sekai-winshot ext:<이것> 으로 찍는다
+        c["sekaiContent"] = [x, y, cw, ch]           # = at/size (옛 이름 — 시험 하네스)
         return c
 
     # ── Hyprland 모양 ──
@@ -391,9 +418,28 @@ class WlrHypr:
                             "scale": float(m.get_scale_factor()), "transform": 0, "focused": i == 0,
                             "activeWorkspace": {"id": a, "name": str(a)}, "reserved": [0, 0, 0, 0]})
             return res
+        if what == "layers":
+            return self._query_layers()
         if what.startswith("getoption"):
             return {"int": 0, "custom": "0"}
         return []
+
+    def _query_layers(self):
+        """hyprctl -j layers 와 같은 모양 — {출력: {"levels": {"0".."3": [{namespace, pid, x, y, w, h}]}}} (4판 labwc)"""
+        if self.sekai is None or self.sekai_ver < 4:
+            return {}
+        self._layers, self._layers_done = [], False
+        self.sekai.query_layers()
+        for _ in range(5):
+            self.d.roundtrip()
+            if self._layers_done:
+                break
+        got, self._layers = self._layers, None
+        out = {}
+        for ns, pid, output, layer, x, y, w, h in got:
+            lv = out.setdefault(output, {"levels": {str(i): [] for i in range(4)}})["levels"]
+            lv.setdefault(str(layer), []).append({"namespace": ns, "pid": pid, "x": x, "y": y, "w": w, "h": h})
+        return out
 
     def _out_of(self, cx, cy):
         """점(논리 좌표)이 있는 출력 번호 — monitors 의 id 와 같다 (모르면 0)"""
@@ -424,9 +470,9 @@ class WlrHypr:
         return res
 
     def _place(self, w, x=None, y=None, fw=None, fh=None):
-        """셸의 상자(장식 포함)를 우리 규약의 내용 상자로 — resizewindowpixel 뒤 movewindowpixel 이 오는 순서를 모아서"""
-        gx, gy, cw, ch, et, er, eb, el = w["geo"]
-        bx, by, bw, bh = w["box"] or (gx - el, gy - et, cw + el + er, ch + et + eb)
+        """내용 상자(Hyprland 의 movewindowpixel·resizewindowpixel 과 같은 뜻)로 — 크기 뒤 위치가 오는 순서를 모아서"""
+        gx, gy, cw, ch = w["geo"][:4]
+        bx, by, bw, bh = w["box"] or (gx, gy, cw, ch)
         bx = bx if x is None else x
         by = by if y is None else y
         bw = bw if fw is None else fw
@@ -444,9 +490,8 @@ class WlrHypr:
         w["place_idle"] = 0
         box = w.get("box")
         if box and self.wins.get(w.get("id")) is w:       # 그사이 닫힌 창이면 보내지 않는다
-            _gx, _gy, _cw, _ch, et, er, eb, el = w["geo"]
             bx, by, bw, bh = box
-            w["h"].set_geometry(int(bx + el), int(by + et), max(1, int(bw - el - er)), max(1, int(bh - et - eb)))
+            w["h"].set_geometry(int(bx), int(by), max(1, int(bw)), max(1, int(bh)))
             try:
                 self.d.flush()
             except Exception:

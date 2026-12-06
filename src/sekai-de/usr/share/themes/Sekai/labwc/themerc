@@ -7,7 +7,8 @@ window.active.border.color: #4a4a50
 window.inactive.border.color: #3a3a3e
 
 # 제목줄
-window.titlebar.padding.width: 6
+# 윈도우 11 처럼 단추를 오른쪽 끝에 딱 붙인다 (왼쪽 앱 아이콘 칸도 46 이라 여백이 생긴다)
+window.titlebar.padding.width: 0
 window.titlebar.padding.height: 0
 window.active.title.bg.color: #2c2c30
 window.inactive.title.bg.color: #252528

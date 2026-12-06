@@ -39,8 +39,12 @@ def touchpad_seen(t):
     remote.push(TP_LOCAL, TP)
     # 장치를 만든 채 hyprctl devices 에 나오는지 — swipe 0 은 손가락 없이 만들고 지운다
     t.root(f"(python3 - <<'PY'\nimport sys, time\nsys.path.insert(0, '/tmp')\nimport vtouchpad\np = vtouchpad.Pad()\ntime.sleep(2)\np.close()\nPY\n) >/dev/null 2>&1 &")
-    seen = t.wait(lambda: "mafuyumom-virtual-touchpad" in t.sh("hyprctl devices").out.lower(), 4)
-    t.expect(seen, "hyprctl devices 에 MafuyuMom virtual touchpad")
+    # Hyprland 는 hyprctl devices, 그 밖(labwc)은 libinput 이 본 장치 목록
+    seen = t.wait(lambda: "mafuyumom-virtual-touchpad" in (
+        t.sh("hyprctl devices 2>/dev/null").out + t.root("libinput list-devices 2>/dev/null | grep -i '^Device:'"
+                                                         " || grep -i '^N: Name' /proc/bus/input/devices").out
+        ).lower().replace(" ", "-"), 4)                       # 커널 목록은 띄어쓰기 이름 — Hyprland 처럼 하이픈으로
+    t.expect(seen, "합성기·libinput 에 MafuyuMom virtual touchpad")
     time.sleep(2)
 
 

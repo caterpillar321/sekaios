@@ -3,7 +3,7 @@ from . import remote
 
 PROBE = r'''
 set +e
-comp=$(pgrep -x worldlink >/dev/null && echo 1 || echo 0)
+comp=$( (pgrep -x worldlink || pgrep -x labwc) >/dev/null && echo 1 || echo 0)
 panel=$(pgrep -f "/usr/bin/sekai-pane[l]" >/dev/null && echo 1 || echo 0)
 desk=$(pgrep -f "/usr/bin/sekai-des[k]" >/dev/null && echo 1 || echo 0)
 cores=$( (ls ${XDG_CACHE_HOME:-$HOME/.cache}/hyprland/hyprlandCrashReport*.txt 2>/dev/null; command -v coredumpctl >/dev/null && coredumpctl list --no-legend 2>/dev/null) | wc -l)
@@ -30,7 +30,7 @@ def problems(before, after):
     """앞뒤 비교 — 깨진 것 목록 (빈 목록이면 괜찮다)"""
     out = []
     if after.get("comp") == 0:
-        out.append("합성기(worldlink)가 죽었다")
+        out.append("합성기(worldlink·labwc)가 죽었다")
     if after.get("panel") == 0:
         out.append("작업 표시줄(sekai-panel)이 없다")
     if after.get("desk") == 0:

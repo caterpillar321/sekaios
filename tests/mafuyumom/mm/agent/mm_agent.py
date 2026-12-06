@@ -45,7 +45,9 @@ def places():
         out = []
         for c in hypr("clients"):
             if c.get("mapped", True) and not c.get("hidden"):
-                out.append((c["pid"], c["at"][0], c["at"][1], c["size"][0], c["size"][1], c.get("title", "")))
+                # labwc(흉내층)는 at/size 가 제목줄·테두리를 포함한다 — 앱이 아는 자기 크기와 맞추려면 내용 상자
+                x, y, w, h = c.get("sekaiContent") or (*c["at"], *c["size"])
+                out.append((c["pid"], x, y, w, h, c.get("title", "")))
         for mon in (hypr("layers") or {}).values():
             for lv in (mon.get("levels") or {}).values():
                 for l in lv:

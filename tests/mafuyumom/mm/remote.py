@@ -7,10 +7,16 @@ import time
 
 from . import config
 
-# 로그인한 세션의 환경 — Hyprland 인스턴스·D-Bus·Wayland 를 찾는다
-SESSION_ENV = ('U=$(id -u); export XDG_RUNTIME_DIR=/run/user/$U WAYLAND_DISPLAY=wayland-1 DISPLAY=:0 '
-               'HYPRLAND_INSTANCE_SIGNATURE=$(ls -t /run/user/$U/hypr 2>/dev/null | head -1) '
-               'DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$U/bus')
+# 로그인한 세션의 환경 — 지금 떠 있는 합성기(WorldLink 또는 labwc)의 Wayland 소켓·D-Bus 를 찾는다.
+#   Hyprland 인스턴스는 WorldLink 가 떠 있을 때만 (labwc 세션에 지난 WorldLink 의 hypr 폴더가 남아 있으면
+#   sekai-hyprctl 이 진짜 hyprctl 로 넘어가 버렸다). 소켓 이름은 고정하지 않는다 (labwc 는 wayland-0 일 수 있다)
+SESSION_ENV = ('U=$(id -u); export XDG_RUNTIME_DIR=/run/user/$U DISPLAY=:0 '
+               'DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$U/bus; '
+               'W=$(ls -t /run/user/$U 2>/dev/null | grep -E "^wayland-[0-9]+$" | head -1); '
+               'export WAYLAND_DISPLAY=${W:-wayland-1}; '
+               'if pgrep -u $U -x worldlink >/dev/null; then '
+               'export HYPRLAND_INSTANCE_SIGNATURE=$(ls -t /run/user/$U/hypr 2>/dev/null | head -1); '
+               'else unset HYPRLAND_INSTANCE_SIGNATURE; fi')
 
 
 class Result:
