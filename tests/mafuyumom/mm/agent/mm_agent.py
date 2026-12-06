@@ -16,6 +16,7 @@
 """
 import json
 import re
+import shutil
 import subprocess
 import sys
 
@@ -28,7 +29,8 @@ HIDDEN = -2147483648
 
 def hypr(what):
     try:
-        return json.loads(subprocess.run(["hyprctl", "-j", what], capture_output=True, text=True, timeout=5).stdout)
+        tool = shutil.which("sekai-hyprctl") or "hyprctl"          # labwc 면 셸 흉내층
+        return json.loads(subprocess.run([tool, "-j", what], capture_output=True, text=True, timeout=5).stdout)
     except Exception:
         return []
 

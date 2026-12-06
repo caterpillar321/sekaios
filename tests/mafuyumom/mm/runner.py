@@ -29,6 +29,10 @@ class Skip(Exception):
     pass
 
 
+# 합성기와 상관없는 hyprctl — Hyprland 면 hyprctl, labwc 면 셸 흉내층 (sekai-hyprctl). 옛 이미지엔 hyprctl 만
+HYPRCTL = "$(command -v sekai-hyprctl || echo hyprctl)"
+
+
 def test(name, suite, timeout=180, slow=False, quick=False):
     """slow: 재부팅·긴 무작위 — full 에서만. quick: 영역마다 대표 하나씩 — mafuyumom quick (중간 점검, ~1분 반)"""
     def deco(fn):
@@ -72,7 +76,7 @@ class T:
         return remote.root(cmd, timeout=timeout)
 
     def hypr(self, what):
-        r = remote.run(f"hyprctl -j {what}", timeout=20)
+        r = remote.run(f"{HYPRCTL} -j {what}", timeout=20)
         try:
             return json.loads(r.out)
         except ValueError:
@@ -101,12 +105,12 @@ class T:
         return False
 
     def launch(self, cmd, cls, timeout=20):
-        self.sh(f"hyprctl dispatch exec {cmd!r} >/dev/null")
+        self.sh(f"{HYPRCTL} dispatch exec {cmd!r} >/dev/null")
         return self.window(cls, timeout)
 
     def close(self, cls):
         for c in self.clients(cls):
-            self.sh(f"hyprctl dispatch closewindow address:{c['address']} >/dev/null")
+            self.sh(f"{HYPRCTL} dispatch closewindow address:{c['address']} >/dev/null")
         return self.gone(cls)
 
     def kill(self, proc):

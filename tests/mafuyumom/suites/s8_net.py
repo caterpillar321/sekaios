@@ -57,7 +57,7 @@ def reveal(t, **kw):
      내레이터 마우스 읽기에도 걸리는 문제라 따로 볼 것)"""
     win = t.window(SETTINGS)
     if win and not win.get("sekaiMaximized"):
-        t.sh(f"hyprctl dispatch sekaimaximize on,address:{win['address']} >/dev/null")
+        t.sh(f"$(command -v sekai-hyprctl || echo hyprctl) dispatch sekaimaximize on,address:{win['address']} >/dev/null")
         time.sleep(1)
     win = t.window(SETTINGS) or {}
     (wx, wy), (ww, wh) = win.get("at", [0, 0]), win.get("size", list(config.SCREEN))

@@ -25,10 +25,10 @@ def fresh_notepad(t, x=None, y=None, w=None, h=None):
     for _ in range(4):
         m = main_win(t)
         if m and is_max(m):                               # 메모장은 최대화한 채 닫으면 최대화로 다시 연다
-            t.sh(f"hyprctl dispatch sekaimaximize off,address:{m['address']} >/dev/null")
+            t.sh(f"$(command -v sekai-hyprctl || echo hyprctl) dispatch sekaimaximize off,address:{m['address']} >/dev/null")
             time.sleep(0.5)
-        t.sh(f"hyprctl dispatch resizewindowpixel exact {w} {h},class:{NP} >/dev/null; "
-             f"hyprctl dispatch movewindowpixel exact {x} {y},class:{NP} >/dev/null")
+        t.sh(f"$(command -v sekai-hyprctl || echo hyprctl) dispatch resizewindowpixel exact {w} {h},class:{NP} >/dev/null; "
+             f"$(command -v sekai-hyprctl || echo hyprctl) dispatch movewindowpixel exact {x} {y},class:{NP} >/dev/null")
         time.sleep(0.8)
         m = main_win(t)
         if m and abs(m["at"][0] - x) < 4 and abs(m["at"][1] - y) < 4 and abs(m["size"][0] - w) < 4:
@@ -144,16 +144,16 @@ def snap(t):
     time.sleep(1.2)
     c = main_win(t)
     t.expect(c["at"][0] <= 2 and abs(c["size"][0] - config.SCREEN[0] / 2) <= 8, f"왼쪽 절반 ({c['at']}, {c['size']})")
-    t.sh(f"hyprctl dispatch resizewindowpixel exact {px(900)} {px(640)},class:{NP} >/dev/null; "
-         f"hyprctl dispatch movewindowpixel exact {px(500)} {px(250)},class:{NP} >/dev/null")
+    t.sh(f"$(command -v sekai-hyprctl || echo hyprctl) dispatch resizewindowpixel exact {px(900)} {px(640)},class:{NP} >/dev/null; "
+         f"$(command -v sekai-hyprctl || echo hyprctl) dispatch movewindowpixel exact {px(500)} {px(250)},class:{NP} >/dev/null")
     time.sleep(0.8)
     c = main_win(t)
     t.drag(c["at"][0] + 300, c["at"][1] - 17, config.SCREEN[0] - 1, config.SCREEN[1] // 2, steps=25)
     time.sleep(1.2)
     c = main_win(t)
     t.expect(c["at"][0] >= config.SCREEN[0] / 2 - 5 and abs(c["size"][0] - config.SCREEN[0] / 2) <= 8, f"오른쪽 절반 ({c['at']}, {c['size']})")
-    t.sh(f"hyprctl dispatch resizewindowpixel exact {px(900)} {px(640)},class:{NP} >/dev/null; "
-         f"hyprctl dispatch movewindowpixel exact {px(500)} {px(250)},class:{NP} >/dev/null")
+    t.sh(f"$(command -v sekai-hyprctl || echo hyprctl) dispatch resizewindowpixel exact {px(900)} {px(640)},class:{NP} >/dev/null; "
+         f"$(command -v sekai-hyprctl || echo hyprctl) dispatch movewindowpixel exact {px(500)} {px(250)},class:{NP} >/dev/null")
     time.sleep(0.8)
     c = main_win(t)
     x0, y0 = c["at"][0] + 300, c["at"][1] - 17
@@ -201,7 +201,7 @@ def dialog_follow(t):
     t.expect(dlg[0].get("sekaiParent", "0x0") != "0x0", "대화상자의 부모를 안다")
     t.click(mn, by)
     t.expect(t.wait(lambda: all(d.get("sekaiMinimized") for d in t.clients(NP)), 3), "부모 최소화 → 대화상자도 숨음")
-    t.sh(f"hyprctl dispatch focuswindow address:{dlg[0]['address']} >/dev/null")
+    t.sh(f"$(command -v sekai-hyprctl || echo hyprctl) dispatch focuswindow address:{dlg[0]['address']} >/dev/null")
     t.expect(t.wait(lambda: not any(d.get("sekaiMinimized") for d in t.clients(NP)), 3), "대화상자를 고르면 둘 다 돌아옴")
     d = [d for d in t.clients(NP) if d["size"][0] < 500][0]
     t.click(d["at"][0] + d["size"][0] // 2, d["at"][1] + d["size"][1] - 40)   # 저장 안 함
@@ -219,23 +219,23 @@ def fuzz(t):
         r = rnd.random()
         if r < 0.2 and len(cs) < 6 or not cs:
             cmd, _ = rnd.choice(apps)
-            t.sh(f"hyprctl dispatch exec {cmd} >/dev/null")
+            t.sh(f"$(command -v sekai-hyprctl || echo hyprctl) dispatch exec {cmd} >/dev/null")
             time.sleep(1.2)
         elif r < 0.3 and len(cs) > 2:
             c = rnd.choice(cs)
-            t.sh(f"hyprctl dispatch closewindow address:{c['address']} >/dev/null")
+            t.sh(f"$(command -v sekai-hyprctl || echo hyprctl) dispatch closewindow address:{c['address']} >/dev/null")
             time.sleep(0.6)
         elif r < 0.55:
             c = rnd.choice(cs)
-            t.sh(f"hyprctl dispatch sekaimaximize toggle,address:{c['address']} >/dev/null")
+            t.sh(f"$(command -v sekai-hyprctl || echo hyprctl) dispatch sekaimaximize toggle,address:{c['address']} >/dev/null")
             time.sleep(0.4)
         elif r < 0.8:
             c = rnd.choice(cs)
-            t.sh(f"hyprctl dispatch sekaiminimize toggle,address:{c['address']} >/dev/null")
+            t.sh(f"$(command -v sekai-hyprctl || echo hyprctl) dispatch sekaiminimize toggle,address:{c['address']} >/dev/null")
             time.sleep(0.4)
         else:
             c = rnd.choice(cs)
-            t.sh(f"hyprctl dispatch focuswindow address:{c['address']} >/dev/null")
+            t.sh(f"$(command -v sekai-hyprctl || echo hyprctl) dispatch focuswindow address:{c['address']} >/dev/null")
             time.sleep(0.3)
         ws = t.hypr("activeworkspace") or {}
         mine = [c for c in t.clients() if c["workspace"]["id"] == ws.get("id") and not c.get("hidden")]
@@ -254,7 +254,7 @@ TERM = "org.sekaios.Nenerobo"
 
 
 def maximize_win(t, addr):
-    t.sh(f"hyprctl dispatch sekaimaximize on,address:{addr} >/dev/null")
+    t.sh(f"$(command -v sekai-hyprctl || echo hyprctl) dispatch sekaimaximize on,address:{addr} >/dev/null")
 
 
 @test("최대화 창 여럿 — 둘 다 최대화된 채로 오가고, 데스크톱은 전체 화면 상태가 아니다", suite="windows", quick=True)
@@ -271,7 +271,7 @@ def multimax(t):
         c = t.window(cls)
         ok, box = fits_work(t, c)
         t.expect(is_max(c) and ok, f"{cls} 최대화 · 작업 영역에 맞다 ({c['at']} {c['size']} · {box})")
-    t.sh(f"hyprctl dispatch focuswindow address:{n['address']} >/dev/null")
+    t.sh(f"$(command -v sekai-hyprctl || echo hyprctl) dispatch focuswindow address:{n['address']} >/dev/null")
     time.sleep(0.5)
     t.shot("메모장위")
     t.expect(all(is_max(t.window(cls)) for cls in (NP, TERM)), "다른 최대화 창을 골라도 둘 다 최대화 그대로")
@@ -311,7 +311,7 @@ def drag_restore(t):
     time.sleep(0.2)
     t.q.button(False)
     t.expect(t.wait(lambda: state(t) == "최대화" and fits_work(t, main_win(t))[0], 3), f"Esc → 다시 최대화 ({state(t)})")
-    t.sh(f"hyprctl dispatch sekaimaximize off,address:{r['address']} >/dev/null")
+    t.sh(f"$(command -v sekai-hyprctl || echo hyprctl) dispatch sekaimaximize off,address:{r['address']} >/dev/null")
     t.expect(t.wait(lambda: (lambda w: abs(w['size'][0] - px(900)) <= 4)(main_win(t)), 3), "그 뒤 복원하면 처음 크기 (Esc 가 복원할 자리를 지켰다)")
 
 
@@ -320,7 +320,7 @@ def fullscreen_roundtrip(t):
     c = fresh_notepad(t)
     maximize_win(t, c["address"])
     t.expect(t.wait(lambda: state(t) == "최대화", 3), "최대화")
-    t.sh(f"hyprctl dispatch focuswindow address:{c['address']} >/dev/null")
+    t.sh(f"$(command -v sekai-hyprctl || echo hyprctl) dispatch focuswindow address:{c['address']} >/dev/null")
     time.sleep(0.3)
     t.key("f11")
     t.expect(t.wait(lambda: state(t) == "전체 화면", 3), f"F11 → 전체 화면 ({state(t)})")
@@ -333,7 +333,7 @@ def fullscreen_roundtrip(t):
 @test("Win+↑ 최대화 · Win+↓ 복원", suite="windows")
 def win_keys(t):
     c = fresh_notepad(t)
-    t.sh(f"hyprctl dispatch focuswindow address:{c['address']} >/dev/null")
+    t.sh(f"$(command -v sekai-hyprctl || echo hyprctl) dispatch focuswindow address:{c['address']} >/dev/null")
     time.sleep(0.3)
     t.key("meta_l-up")
     t.expect(t.wait(lambda: state(t) == "최대화" and fits_work(t, main_win(t))[0], 3), f"Win+↑ → 최대화 ({state(t)})")

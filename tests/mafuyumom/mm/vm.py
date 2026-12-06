@@ -163,15 +163,19 @@ def session_up():
     return remote.run('pgrep -f "/usr/bin/sekai-pane[l]" >/dev/null', session=False, timeout=10).ok
 
 
+# 합성기와 상관없는 hyprctl (pid 가 0 이하면 죽이지 않는다 — kill(0) 은 자기 프로세스 그룹 전체다)
+H = "$(command -v sekai-hyprctl || echo hyprctl)"
+
+
 def close_all_windows(timeout=10):
     """열린 창을 모두 닫는다 — --reuse 로 이어 돌릴 때 지난 판의 창이 입력을 가로채지 않게"""
-    remote.run("hyprctl -j clients | python3 -c 'import json,sys,os,signal\n"
+    remote.run(H + " -j clients | python3 -c 'import json,sys,os,signal\n"
                "for c in json.load(sys.stdin):\n"
-               "    try: os.kill(c[\"pid\"], signal.SIGTERM)\n"
+               "    try: c[\"pid\"] > 0 and os.kill(c[\"pid\"], signal.SIGTERM)\n"
                "    except Exception: pass'", timeout=20)
     end = time.time() + timeout
     while time.time() < end:
-        if remote.run("hyprctl clients").out.strip() == "no open windows":
+        if remote.run(H + " clients").out.strip() == "no open windows":
             return True
         time.sleep(0.5)
     return False

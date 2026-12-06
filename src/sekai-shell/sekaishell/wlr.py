@@ -127,7 +127,8 @@ class WlrHypr:
         if "wl_seat" in found:
             self.seat = reg.bind(found["wl_seat"][0], WlSeat, min(found["wl_seat"][1], 7))
         if "sekai_shell_v1" in found:
-            self.sekai = reg.bind(found["sekai_shell_v1"][0], SekaiMgr, 1)
+            # 2판: 창의 pid (옛 labwc 는 1판까지 — 아는 만큼만 묶는다)
+            self.sekai = reg.bind(found["sekai_shell_v1"][0], SekaiMgr, min(found["sekai_shell_v1"][1], 2))
             self.sekai.dispatcher["window"] = self._s_new
             self.sekai.dispatcher["drag_begin"] = self._s_drag_begin
             self.sekai.dispatcher["drag_motion"] = lambda _m, x, y: self._emit("sekaidrag", f"move,{x},{y}")
@@ -172,7 +173,7 @@ class WlrHypr:
     @staticmethod
     def _blank(h):
         return {"h": h, "id": 0, "title": "", "app_id": "", "parent": 0, "state": 0, "geo": (0, 0, 0, 0, 0, 0, 0, 0),
-                "desktop": 1, "done": False, "box": None, "extid": ""}
+                "desktop": 1, "done": False, "box": None, "extid": "", "pid": 0}
 
     def _s_outputs_done(self, _m):
         self.outs, self._outs_pending = self._outs_pending, []
@@ -205,6 +206,7 @@ class WlrHypr:
         h.dispatcher["geometry"] = lambda _h, *g: w.__setitem__("geo", tuple(g))
         # 창 캡처(미리보기·작업 보기)용 — ext-foreign-toplevel-list 핸들의 identifier (옛 labwc 는 안 보낸다)
         h.dispatcher["toplevel_identifier"] = lambda _h, ident: w.__setitem__("extid", ident)
+        h.dispatcher["pid"] = lambda _h, pid: w.__setitem__("pid", pid)          # 작업 관리자·접근성 (옛 labwc 는 안 보낸다)
         pending = {}
 
         def on_state(_h, s):
@@ -343,7 +345,7 @@ class WlrHypr:
              "at": [x - el, y - et], "size": [cw + el + er, ch + et + eb],
              "workspace": ws, "floating": True, "monitor": self._out_of(x + cw / 2, y + ch / 2),
              "class": w["app_id"], "title": w["title"],
-             "initialClass": w["app_id"], "initialTitle": w["title"], "pid": 0, "xwayland": False,
+             "initialClass": w["app_id"], "initialTitle": w["title"], "pid": w.get("pid") or 0, "xwayland": False,
              "pinned": bool(st & S_STICKY), "sekaiOnTop": bool(st & S_ONTOP),
              "fullscreen": 2 if st & S_FULLSCREEN else 0, "fullscreenClient": 0,
              "sekaiMaximized": bool(st & S_MAXIMIZED), "sekaiMinimized": bool(st & S_MINIMIZED),

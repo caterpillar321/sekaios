@@ -1,0 +1,64 @@
+#!/usr/bin/python3
+"""sekai-hyprctl — 합성기와 상관없이 hyprctl 처럼 묻고 시킨다 (시험 하네스 · 스크립트용).
+
+Hyprland(WorldLink)면 진짜 hyprctl 을 그대로 부르고, 그 밖(labwc 등)이면 셸이 쓰는 흉내층
+(sekaishell.wlr.WlrHypr — sekai-shell-unstable-v1 · ext-workspace)으로 같은 모양의 답을 낸다.
+    sekai-hyprctl [-j] clients | activewindow | workspaces | activeworkspace | monitors [all]
+    sekai-hyprctl dispatch <명령> [인자…]          (흉내층이 아는 것: focuswindow · movetoworkspace(silent) ·
+                                                  sekaiminimize · sekaimaximize · fullscreen · closewindow ·
+                                                  killactive · pin · resizewindowpixel · movewindowpixel ·
+                                                  workspace · exec …)
+    sekai-hyprctl keyword monitor <줄>               (wlr-randr)
+흉내층이 모르는 것은 hyprctl 과 같이 "invalid dispatcher" / 빈 값.
+"""
+import json
+import os
+import sys
+
+sys.path.insert(0, "/usr/lib/python3/dist-packages")
+
+
+def main(argv):
+    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        os.execvp("hyprctl", ["hyprctl", *argv])
+    js = False
+    args = []
+    for a in argv:
+        if a in ("-j", "--json"):
+            js = True
+        elif a == "--batch":
+            print("sekai-hyprctl: --batch 는 아직 없습니다", file=sys.stderr)
+            return 2
+        else:
+            args.append(a)
+    if not args:
+        print(__doc__.strip())
+        return 0
+    what = args[0]
+    if what == "keyword" and len(args) >= 3 and args[1] == "monitor":
+        from sekaishell import wlrctl
+        print(wlrctl.hyprctl(args, js) or "")
+        return 0
+    from sekaishell.wlr import WlrHypr
+    h = WlrHypr()
+    h.d.roundtrip()
+    if what == "dispatch":
+        r = h.dispatch(" ".join(args[1:]))
+        h.d.roundtrip()                    # 요청이 합성기에 닿게
+        print(r or "")
+        return 0 if r == "ok" else 1
+    res = h.query(what)
+    if js:
+        print(json.dumps(res, ensure_ascii=False, indent=1))
+    elif what == "clients" and not res:
+        print("no open windows")           # hyprctl 과 같은 글 (하네스가 이 글로 빈 것을 안다)
+    elif isinstance(res, list):
+        for r in res:
+            print(json.dumps(r, ensure_ascii=False))
+    else:
+        print(json.dumps(res, ensure_ascii=False) if res else "")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

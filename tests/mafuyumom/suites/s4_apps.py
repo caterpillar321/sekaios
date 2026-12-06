@@ -137,7 +137,7 @@ def deb_install(t):
     if installed(t, "zz-mm-test"):
         t.root("apt-get remove -y -q zz-mm-test >/dev/null 2>&1")
     remote.push(_make_deb(), "/home/miku/zz-mm-test.deb")
-    t.sh("hyprctl dispatch exec 'sekai-appinstall /home/miku/zz-mm-test.deb' >/dev/null")
+    t.sh("$(command -v sekai-hyprctl || echo hyprctl) dispatch exec 'sekai-appinstall /home/miku/zz-mm-test.deb' >/dev/null")
     btn = t.ui.wait(app="(?i)appinstall|AppInstaller|앱 설치", role="button", name="설치", timeout=30, sensitive=True)
     t.shot("설치관리자")
     t.expect(btn, "앱 설치 관리자에 [설치]")

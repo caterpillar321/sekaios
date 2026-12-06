@@ -38,6 +38,7 @@ install -Dm755 "$SRC/sekai-desk"      "$STAGE/usr/bin/sekai-desk"
 install -Dm755 "$SRC/sekai-lock"      "$STAGE/usr/bin/sekai-lock"
 install -Dm755 "$SRC/sekai-idle"      "$STAGE/usr/bin/sekai-idle"
 install -Dm755 "$SRC/sekai-ctl"       "$STAGE/usr/bin/sekai-ctl"
+install -Dm755 "$SRC/sekai-hyprctl"   "$STAGE/usr/bin/sekai-hyprctl"   # 합성기와 상관없는 hyprctl (하네스·스크립트)
 install -Dm755 "$SRC/sekai-screenshot" "$STAGE/usr/bin/sekai-screenshot"
 install -Dm755 "$SRC/sekai-oobe"      "$STAGE/usr/bin/sekai-oobe"
 install -Dm755 "$SRC/sekai-session"   "$STAGE/usr/bin/sekai-session"

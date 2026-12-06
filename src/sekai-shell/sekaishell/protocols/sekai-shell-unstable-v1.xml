@@ -38,7 +38,7 @@
     pixels. Desktops (workspaces) are numbered from 1.
   </description>
 
-  <interface name="sekai_shell_v1" version="1">
+  <interface name="sekai_shell_v1" version="2">
     <description summary="shell integration manager">
       On bind, a window event is sent for every mapped window, followed by
       the window's initial state and a done event on each window.
@@ -124,7 +124,7 @@
     </request>
   </interface>
 
-  <interface name="sekai_window_v1" version="1">
+  <interface name="sekai_window_v1" version="2">
     <description summary="a window, as seen by the shell">
       State events are atomically applied by the done event.
     </description>
@@ -201,6 +201,14 @@
         window has no such handle (for example windows hidden from the taskbar).
       </description>
       <arg name="identifier" type="string"/>
+    </event>
+
+    <event name="pid" since="2">
+      <description summary="process id of the window's client">
+        Sent once, before the first done. 0 if unknown. Task managers group windows by it and
+        accessibility tools match windows to applications with it.
+      </description>
+      <arg name="pid" type="int"/>
     </event>
 
     <request name="activate">

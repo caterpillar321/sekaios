@@ -116,7 +116,7 @@ def chromium(t):
     html = "<!doctype html><title>MM page</title><h1>MafuyuMom</h1>"
     t.sh(f"printf '%s' '{html}' > /tmp/mm.html; pkill chromium; true")
     t.gone("chromium", 8)
-    t.sh("hyprctl dispatch exec 'chromium --no-first-run --no-default-browser-check file:///tmp/mm.html' >/dev/null")
+    t.sh("$(command -v sekai-hyprctl || echo hyprctl) dispatch exec 'chromium --no-first-run --no-default-browser-check file:///tmp/mm.html' >/dev/null")
     w = t.wait(lambda: [c for c in t.clients("chromium") if "MM page" in (c.get("title") or "")], 30)
     t.expect(w, "Chromium 창 제목에 페이지 제목")
     t.shot("크롬")
@@ -152,7 +152,7 @@ def taskmgr(t):
 @test("컴퓨터 관리: 서비스·이벤트 뷰어·장치 관리자·디스크 관리 페이지", suite="use", timeout=150)
 def admin_pages(t):
     t.sh("pkill -f /usr/bin/sekai-admi[n]; true")
-    t.sh("hyprctl dispatch exec sekai-admin >/dev/null")
+    t.sh("$(command -v sekai-hyprctl || echo hyprctl) dispatch exec sekai-admin >/dev/null")
     w = t.wait(lambda: [c for c in t.clients() if "admin" in (c.get("class") or "").lower() or c.get("title") == "컴퓨터 관리"], 15)
     t.expect(w, "컴퓨터 관리 창")
     for page in ("서비스", "이벤트 뷰어", "장치 관리자", "디스크 관리"):

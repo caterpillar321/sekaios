@@ -250,14 +250,14 @@ def real_installer(t):
     t.expect(w, "7-Zip 설치 창(NSIS)이 떴다")
     time.sleep(2)
     t.shot("7-Zip 설치 창")
-    t.sh(f"hyprctl dispatch focuswindow address:{w['address']} >/dev/null")
+    t.sh(f"$(command -v sekai-hyprctl || echo hyprctl) dispatch focuswindow address:{w['address']} >/dev/null")
     time.sleep(0.5)
     t.key("ret")                                         # [Install]
     time.sleep(6)
     t.shot("7-Zip 설치 끝")
     w = setup_win()
     if w:
-        t.sh(f"hyprctl dispatch focuswindow address:{w['address']} >/dev/null")
+        t.sh(f"$(command -v sekai-hyprctl || echo hyprctl) dispatch focuswindow address:{w['address']} >/dev/null")
         time.sleep(0.5)
         t.key("ret")                                     # [Close]
     t.expect(t.ui.wait(app=APP, role="label", name_re="^7-Zip 을\\(를\\) 설치했습니다", timeout=120),

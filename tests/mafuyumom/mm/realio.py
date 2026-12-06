@@ -28,7 +28,7 @@ BTN = {"left": 272, "right": 273, "middle": 274}
 def logical_screen():
     """시험대의 논리 화면 크기 (배율을 나눈 값, 모니터 전체를 감싸는 크기) — 가상 태블릿의 0..32767 이 여기에 맞는다.
     배율 160% 의 2560×1600 노트북이면 1600×1000. 화면 찍기도 같은 크기(grim -s 1)라 좌표가 하나로 맞는다."""
-    out = remote.run("hyprctl -j monitors", timeout=20).out
+    out = remote.run("$(command -v sekai-hyprctl || echo hyprctl) -j monitors", timeout=20).out
     import json
     try:
         mons = [m for m in json.loads(out) if not m.get("disabled")]

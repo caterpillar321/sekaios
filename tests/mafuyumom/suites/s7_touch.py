@@ -81,17 +81,17 @@ def four_side(t):
         return (t.hypr("activeworkspace") or {}).get("id")
     made = False
     if 2 not in [w.get("id") for w in (t.hypr("workspaces") or [])]:
-        t.sh("hyprctl dispatch workspace 1 >/dev/null; sekai-ctl desktop new >/dev/null 2>&1; true")   # 데스크톱이 하나뿐이면 넘길 곳이 없다
+        t.sh("$(command -v sekai-hyprctl || echo hyprctl) dispatch workspace 1 >/dev/null; sekai-ctl desktop new >/dev/null 2>&1; true")   # 데스크톱이 하나뿐이면 넘길 곳이 없다
         made = t.wait(lambda: ws() == 2, 3)
         t.expect(made, "데스크톱 2 를 만들었다")
 
     def back():
-        t.sh("hyprctl dispatch workspace 2 >/dev/null")
+        t.sh("$(command -v sekai-hyprctl || echo hyprctl) dispatch workspace 2 >/dev/null")
         if made:
             t.sh("sekai-ctl desktop close >/dev/null 2>&1; true")
-        t.sh("hyprctl dispatch workspace 1 >/dev/null")
+        t.sh("$(command -v sekai-hyprctl || echo hyprctl) dispatch workspace 1 >/dev/null")
     t.after(back)
-    t.sh("hyprctl dispatch workspace 1 >/dev/null")
+    t.sh("$(command -v sekai-hyprctl || echo hyprctl) dispatch workspace 1 >/dev/null")
     t.expect(t.wait(lambda: ws() == 1, 3), "데스크톱 1 에서")
     swipe(t, 4, -1200, 0)                                 # 손가락을 왼쪽으로 = 오른쪽(다음) 데스크톱 (윈도우처럼)
     t.expect(t.wait(lambda: ws() == 2, 3), f"네 손가락 왼쪽 → 데스크톱 2 ({ws()})")

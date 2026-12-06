@@ -102,6 +102,17 @@ def build_rc(store, src, theme_ok=False):
             el.tail = "\n      " if i < len(names) else "\n    "
     except Exception as e:
         dbg("[labwcconf] 데스크톱", e)
+    # 흐림 끄기 — 셸 화면(작업 표시줄·메뉴 등)의 흐림 규칙을 모두 끈다 (WorldLink decoration:blur:enabled false)
+    if not a.get("blur", True):
+        for lr in root.iter("layerRule"):
+            if lr.get("blur"):
+                lr.set("blur", "no")
+    # 제목줄 끄기 — WorldLink 처럼 테두리만 남긴다 (labwc SetDecorations border)
+    if not a.get("titlebar", True):
+        wr = _child(root, "windowRules")
+        rule = ET.SubElement(wr, "windowRule", {"identifier": "*"})
+        ET.SubElement(rule, "action", {"name": "SetDecorations", "decorations": "border", "forceSSD": "no"})
+        rule.tail = "\n  "
     th = _child(root, "theme")
     if theme_ok:
         _set(th, "name", THEME_NAME)
@@ -179,6 +190,10 @@ def theme_colors(store):
     }
     if mode == "contrast":
         c["window.active.border.color"], c["window.inactive.border.color"] = "#ffff00", "#ffffff"
+    # 제목줄 높이 = 단추 높이 (윈도우 11 단추 46 × 34 비율을 지킨다) — 설정 › 개인 설정
+    h = max(24, min(48, int(a.get("titlebar_height", 34) or 34)))
+    c["window.button.height"] = str(h)
+    c["window.button.width"] = str(round(46 * h / 34))
     return mode, c
 
 
