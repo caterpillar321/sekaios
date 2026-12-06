@@ -16,4 +16,9 @@ ibus start --type wayland &
 /usr/lib/sekai/keep-running /usr/lib/sekai/a11yd &
 wl-paste --watch cliphist store &
 /usr/lib/sekai/keep-running sekai-idle &
+# 그래픽 가속이 없어 CPU 로 그리는 중이면 알린다 (효과는 labwcconf 가 이미 껐다 — WorldLink 와 같은 알림)
+[ -n "${SEKAI_SOFTWARE_RENDER:-}" ] && ( sleep 6; notify-send -a 디스플레이 -i video-display "기본 그래픽 모드로 실행 중입니다" \
+    "그래픽 가속을 쓸 수 없어 CPU 로 화면을 그리고 있습니다. 그래픽 드라이버를 설치하면 빨라집니다." ) &
+# 설치 USB 로 켰으면 설치 화면을 띄운다 (설치된 시스템에서는 조용히 끝난다)
+( sleep 2; command -v sekai-installer >/dev/null && exec sekai-installer --autostart ) &
 ( sleep 2; exec /usr/lib/sekai/autostart ) &

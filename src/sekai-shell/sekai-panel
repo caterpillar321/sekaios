@@ -2689,8 +2689,9 @@ def main():
     panel.show_all()
     # 모니터마다 작업 표시줄 — 꽂고 뺄 때도 다시 맞춘다
     panel.sync_monitors()
-    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
-        # 로그인 직후 초점(새 창이 뜨는 곳)과 커서를 주 디스플레이 가운데로 (윈도우처럼).
+    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or type(hypr).__name__ == "WlrHypr":
+        # 로그인 직후 초점(새 창이 뜨는 곳)과 커서를 주 디스플레이 가운데로 (윈도우처럼). labwc 는 커서가 있는 출력에
+        #   새 창을 띄워서 커서만 옮기면 된다 (흉내층의 movecursor = 우리 규약 6판 warp_cursor, focusmonitor 는 할 일 없음).
         #   합성기는 커서를 첫 모니터 가운데에 두고, no_warps 라 focusmonitor 로는 커서가 안 따라온다 —
         #   커서가 남은 모니터로 마우스를 움직이는 순간 초점이 되돌아가 창이 엉뚱한 화면에 떴다.
         hm = monitors.hypr_monitors()
@@ -2749,16 +2750,19 @@ def main():
 
     # 터치패드 세 손가락 쓸기 (WorldLink sekaigesture) — 윈도우 정밀 터치패드와 같게. 네 손가락 좌우는 합성기가 데스크톱을 넘긴다
     def on_gesture(name, arg):
-        if name != "sekaigesture" or not sekai_conf("input", "gesture3", True):
+        if name != "sekaigesture":
             return
         kind, _, rest = arg.strip().partition(",")
         fingers, _, direction = rest.partition(",")
         if kind != "swipe":
             return
         if fingers == "4":
-            # 네 손가락 좌우 = 데스크톱 넘기기 (labwc — WorldLink 는 합성기가 직접 한다). 왼쪽으로 쓸면 오른쪽 데스크톱
-            if direction in ("left", "right"):
+            # 네 손가락 좌우 = 데스크톱 넘기기 (labwc — WorldLink 는 합성기가 직접 한다). 왼쪽으로 쓸면 오른쪽 데스크톱.
+            #   설정 › 터치패드의 네 손가락 켜기·끄기를 따른다 (세 손가락 설정과 따로)
+            if direction in ("left", "right") and sekai_conf("input", "gesture4", True):
                 GLib.idle_add(lambda: (desktop("next" if direction == "left" else "prev"), False)[1])
+            return
+        if not sekai_conf("input", "gesture3", True):
             return
         if direction == "up" and wm._desk_shown:
             GLib.idle_add(wm.show_desktop)                # 바탕 화면을 보던 중 — 창들을 되살린다 (윈도우처럼)

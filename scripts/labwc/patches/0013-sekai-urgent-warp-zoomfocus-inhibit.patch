@@ -1,0 +1,496 @@
+diff --git a/include/magnifier.h b/include/magnifier.h
+index 5732d91..4111662 100644
+--- a/include/magnifier.h
++++ b/include/magnifier.h
+@@ -22,6 +22,8 @@ void magnifier_draw(struct output *output, struct wlr_buffer *output_buffer,
+ bool magnifier_is_enabled(void);
+ /* SekaiOS: 배율을 직접 (1.0 이상) */
+ void magnifier_set_absolute_scale(double scale);
++/* SekaiOS: 커서 대신 이 점(레이아웃 좌표)을 가운데로 — 커서가 움직이면 다시 커서를 */
++void magnifier_set_focus(bool enabled, int x, int y);
+ void magnifier_reset(void);
+ 
+ #endif /* LABWC_MAGNIFIER_H */
+diff --git a/include/sekai-shell.h b/include/sekai-shell.h
+index d1dfffb..b15bec1 100644
+--- a/include/sekai-shell.h
++++ b/include/sekai-shell.h
+@@ -10,6 +10,8 @@ bool sekai_shell_active(void);
+ void sekai_shell_view_mapped(struct view *view);
+ void sekai_shell_view_unmapped(struct view *view);
+ void sekai_shell_view_changed(struct view *view);
++/* 6판: 창이 주의를 끈다 (활성화 요청을 들어주지 않았을 때·X11 긴급 힌트) — 초점 창이면 아무것도 */
++void sekai_shell_view_urgent(struct view *view);
+ void sekai_shell_drag_begin(struct view *view, int x, int y);
+ void sekai_shell_drag_motion(int x, int y);
+ void sekai_shell_drag_end(struct view *view, int x, int y, bool cancelled);
+diff --git a/include/xwayland.h b/include/xwayland.h
+index 379a2e8..dc7803d 100644
+--- a/include/xwayland.h
++++ b/include/xwayland.h
+@@ -58,7 +58,7 @@ struct xwayland_view {
+ 
+ 	/* Not (yet) implemented */
+ /*	struct wl_listener set_role; */
+-/*	struct wl_listener set_hints; */
++	struct wl_listener set_hints;   /* SekaiOS: X11 긴급 힌트 → 작업 표시줄 깜빡임 */
+ 
+ 	/* Events coming in from the view itself */
+ 	struct {
+diff --git a/protocols/sekai-shell-unstable-v1.xml b/protocols/sekai-shell-unstable-v1.xml
+index 5d3f249..418976e 100644
+--- a/protocols/sekai-shell-unstable-v1.xml
++++ b/protocols/sekai-shell-unstable-v1.xml
+@@ -38,7 +38,7 @@
+     pixels. Desktops (workspaces) are numbered from 1.
+   </description>
+ 
+-  <interface name="sekai_shell_v1" version="5">
++  <interface name="sekai_shell_v1" version="6">
+     <description summary="shell integration manager">
+       On bind, a window event is sent for every mapped window, followed by
+       the window's initial state and a done event on each window.
+@@ -163,6 +163,26 @@
+       <arg name="y" type="int"/>
+     </event>
+ 
++    <request name="warp_cursor" since="6">
++      <description summary="move the pointer (layout coordinates)">
++        Used at login and when outputs change to put the pointer on the primary output, so new
++        windows open there (windows open on the output under the pointer).
++      </description>
++      <arg name="x" type="int"/>
++      <arg name="y" type="int"/>
++    </request>
++
++    <request name="set_magnifier_focus" since="6">
++      <description summary="point the magnifier at a spot (accessibility)">
++        With enabled 1 the magnifier centres on (x, y) in layout coordinates instead of the pointer
++        until the pointer moves - screen readers and the shell use it to follow keyboard focus and
++        the text caret. enabled 0 goes back to following the pointer.
++      </description>
++      <arg name="enabled" type="uint"/>
++      <arg name="x" type="int"/>
++      <arg name="y" type="int"/>
++    </request>
++
+     <request name="set_magnifier">
+       <description summary="screen magnifier (accessibility)">
+         enabled 0 turns the magnifier off. scale is the zoom factor
+@@ -173,7 +193,7 @@
+     </request>
+   </interface>
+ 
+-  <interface name="sekai_window_v1" version="5">
++  <interface name="sekai_window_v1" version="6">
+     <description summary="a window, as seen by the shell">
+       State events are atomically applied by the done event.
+     </description>
+@@ -207,6 +227,7 @@
+       <entry name="always_on_top" value="16"/>
+       <entry name="sticky" value="32" summary="shown on every desktop"/>
+       <entry name="tiled" value="64" summary="snapped to an edge or region by the compositor"/>
++      <entry name="fixed_size" value="128" since="6" summary="the client fixed its size (min = max) - shells don't snap it"/>
+     </enum>
+     <event name="state">
+       <arg name="state" type="uint" enum="state"/>
+@@ -260,6 +281,14 @@
+       <arg name="pid" type="int"/>
+     </event>
+ 
++    <event name="urgent" since="6">
++      <description summary="the window wants attention">
++        The client asked to be activated without the user's say-so (xdg-activation without a
++        source surface, or an X11 urgency hint) while not focused. The compositor does not steal
++        focus; shells flash the taskbar button until the window is activated.
++      </description>
++    </event>
++
+     <request name="activate">
+       <description summary="focus and raise (unminimizing if needed)"/>
+     </request>
+diff --git a/src/magnifier.c b/src/magnifier.c
+index fcc064a..633ec04 100644
+--- a/src/magnifier.c
++++ b/src/magnifier.c
+@@ -17,6 +17,24 @@
+ static bool magnify_on;
+ static double mag_scale = 0.0;
+ 
++/*
++ * SekaiOS (sekai-shell 6판 set_magnifier_focus): 키보드 초점·글자 커서 따라가기 — 셸이 정한 점을 커서 대신 가운데로.
++ * 정한 순간의 커서 자리를 봐 두고, 커서가 움직이면 다시 커서를 따라간다 (WorldLink 의 sekaizoomfocus 와 같게)
++ */
++static bool focus_on;
++static double focus_x, focus_y, focus_cur_x, focus_cur_y;
++
++static void
++magnifier_center(double *x, double *y)
++{
++	struct wlr_cursor *cursor = server.seat.cursor;
++	if (focus_on && (cursor->x != focus_cur_x || cursor->y != focus_cur_y)) {
++		focus_on = false;
++	}
++	*x = focus_on ? focus_x : cursor->x;
++	*y = focus_on ? focus_y : cursor->y;
++}
++
+ /* Reuse a single scratch buffer */
+ static struct wlr_buffer *tmp_buffer = NULL;
+ static struct wlr_texture *tmp_texture = NULL;
+@@ -50,8 +68,8 @@ magnifier_draw(struct output *output, struct wlr_buffer *output_buffer, struct w
+ 	};
+ 
+ 	/* Cursor position in per-output logical coordinate */
+-	double cursor_logical_x = server.seat.cursor->x;
+-	double cursor_logical_y = server.seat.cursor->y;
++	double cursor_logical_x, cursor_logical_y;
++	magnifier_center(&cursor_logical_x, &cursor_logical_y);   /* SekaiOS: 초점 지점이 있으면 그것 */
+ 	wlr_output_layout_output_coords(server.output_layout,
+ 		output->wlr_output, &cursor_logical_x, &cursor_logical_y);
+ 	/* Cursor position in per-output physical coordinate */
+@@ -229,12 +247,34 @@ output_wants_magnification(struct output *output)
+ 		y = -1;
+ 		return false;
+ 	}
+-	if (cursor->x == x && cursor->y == y) {
++	(void)cursor;
++	double cx, cy;
++	magnifier_center(&cx, &cy);       /* SekaiOS: 초점 지점을 따라갈 때도 다시 그린다 */
++	if (cx == x && cy == y) {
+ 		return false;
+ 	}
+-	x = cursor->x;
+-	y = cursor->y;
+-	return output_nearest_to_cursor() == output;
++	x = cx;
++	y = cy;
++	return output_nearest_to((int)cx, (int)cy) == output;
++}
++
++void
++magnifier_set_focus(bool enabled, int x, int y)
++{
++	struct wlr_cursor *cursor = server.seat.cursor;
++	focus_on = enabled;
++	focus_x = x;
++	focus_y = y;
++	focus_cur_x = cursor->x;
++	focus_cur_y = cursor->y;
++	if (magnify_on) {
++		struct output *output;
++		wl_list_for_each(output, &server.outputs, link) {
++			if (output_is_usable(output)) {
++				wlr_output_schedule_frame(output->wlr_output);
++			}
++		}
++	}
+ }
+ 
+ static void
+diff --git a/src/sekai-shell.c b/src/sekai-shell.c
+index 7b278bd..6128366 100644
+--- a/src/sekai-shell.c
++++ b/src/sekai-shell.c
+@@ -30,8 +30,15 @@
+ #include "view.h"
+ #include "workspaces.h"
+ #include "sekai-shell-unstable-v1-protocol.h"
++#include <wlr/types/wlr_xdg_shell.h>
++#include "input/cursor.h"
++#if HAVE_XWAYLAND
++#include <wlr/xwayland.h>
++#include <xcb/xcb_icccm.h>
++#endif
+ 
+-#define SEKAI_SHELL_VERSION 5   /* 2: sekai_window_v1.pid · 3: gesture · 4: query_layers · 5: query_cursor */
++#define SEKAI_SHELL_VERSION 6   /* 2: sekai_window_v1.pid · 3: gesture · 4: query_layers · 5: query_cursor
++                                   6: warp_cursor · set_magnifier_focus · urgent · fixed_size */
+ 
+ struct shell_client {
+ 	struct wl_resource *resource;
+@@ -60,6 +67,31 @@ static bool dragging;
+ 
+ /* ── 상태 ─────────────────────────────────────────── */
+ 
++/* 6판: 앱이 크기를 못 박았는가 (최소 = 최대) — 셸은 이런 창을 스냅하지 않는다 (WorldLink 의 sekaiFixed) */
++static bool
++view_fixed_size(struct view *view)
++{
++	if (!view->surface) {
++		return false;
++	}
++	struct wlr_xdg_toplevel *t = wlr_xdg_toplevel_try_from_wlr_surface(view->surface);
++	if (t) {
++		struct wlr_xdg_toplevel_state *st = &t->current;
++		return st->min_width > 0 && st->min_height > 0
++			&& st->min_width == st->max_width && st->min_height == st->max_height;
++	}
++#if HAVE_XWAYLAND
++	struct wlr_xwayland_surface *x = wlr_xwayland_surface_try_from_wlr_surface(view->surface);
++	if (x && x->size_hints) {
++		xcb_size_hints_t *h = x->size_hints;
++		uint32_t both = XCB_ICCCM_SIZE_HINT_P_MIN_SIZE | XCB_ICCCM_SIZE_HINT_P_MAX_SIZE;
++		return (h->flags & both) == both && h->min_width > 0 && h->min_height > 0
++			&& h->min_width == h->max_width && h->min_height == h->max_height;
++	}
++#endif
++	return false;
++}
++
+ static uint32_t
+ view_state(struct view *view)
+ {
+@@ -85,6 +117,9 @@ view_state(struct view *view)
+ 	if (view->tiled || view->tiled_region) {
+ 		s |= SEKAI_WINDOW_V1_STATE_TILED;
+ 	}
++	if (view_fixed_size(view)) {
++		s |= SEKAI_WINDOW_V1_STATE_FIXED_SIZE;
++	}
+ 	return s;
+ }
+ 
+@@ -144,7 +179,11 @@ send_all(struct window_res *r, bool first)
+ 	sekai_window_v1_send_app_id(r->resource, v->app_id ? v->app_id : "");
+ 	struct view *parent = v->impl->get_parent ? v->impl->get_parent(v) : NULL;
+ 	sekai_window_v1_send_parent(r->resource, parent ? (uint32_t)parent->creation_id : 0);
+-	sekai_window_v1_send_state(r->resource, view_state(v));
++	uint32_t state = view_state(v);
++	if (wl_resource_get_version(r->resource) < SEKAI_WINDOW_V1_STATE_FIXED_SIZE_SINCE_VERSION) {
++		state &= ~(uint32_t)SEKAI_WINDOW_V1_STATE_FIXED_SIZE;     /* 옛 셸엔 모르는 비트를 보내지 않는다 */
++	}
++	sekai_window_v1_send_state(r->resource, state);
+ 	send_geometry(r);
+ 	sekai_window_v1_send_desktop(r->resource, view_desktop(v));
+ 	sekai_window_v1_send_done(r->resource);
+@@ -400,6 +439,22 @@ sekai_shell_view_unmapped(struct view *view)
+ 	}
+ }
+ 
++/* 6판: 창이 주의를 끈다 — 초점은 뺏지 않고 셸이 작업 표시줄 단추를 깜빡이게 */
++void
++sekai_shell_view_urgent(struct view *view)
++{
++	struct view_entry *e = view ? entry_for(view) : NULL;
++	if (!e || view == server.active_view) {
++		return;
++	}
++	struct window_res *r;
++	wl_list_for_each(r, &e->resources, link) {
++		if (wl_resource_get_version(r->resource) >= SEKAI_WINDOW_V1_URGENT_SINCE_VERSION) {
++			sekai_window_v1_send_urgent(r->resource);
++		}
++	}
++}
++
+ void
+ sekai_shell_view_changed(struct view *view)
+ {
+@@ -544,11 +599,29 @@ m_query_cursor(struct wl_client *c, struct wl_resource *resource)
+ 	sekai_shell_v1_send_cursor(resource, (int32_t)server.seat.cursor->x, (int32_t)server.seat.cursor->y);
+ }
+ 
++/* 6판: 커서를 옮긴다 — 로그인·출력 변경 때 주 모니터로 (새 창은 커서가 있는 출력에 뜬다) */
++static void
++m_warp_cursor(struct wl_client *c, struct wl_resource *resource, int32_t x, int32_t y)
++{
++	wlr_cursor_warp(server.seat.cursor, NULL, x, y);
++	cursor_update_focus();
++}
++
++/* 6판: 돋보기가 커서 대신 이 점을 — 키보드 초점·글자 커서 따라가기 (커서가 움직이면 다시 커서를) */
++static void
++m_set_magnifier_focus(struct wl_client *c, struct wl_resource *resource, uint32_t enabled,
++		int32_t x, int32_t y)
++{
++	magnifier_set_focus(!!enabled, x, y);
++}
++
+ static const struct sekai_shell_v1_interface shell_impl = {
+ 	.destroy = m_destroy,
+ 	.set_magnifier = m_set_magnifier,
+ 	.query_layers = m_query_layers,
+ 	.query_cursor = m_query_cursor,
++	.warp_cursor = m_warp_cursor,
++	.set_magnifier_focus = m_set_magnifier_focus,
+ };
+ 
+ static void
+diff --git a/src/server.c b/src/server.c
+index 993aef4..155aaa6 100644
+--- a/src/server.c
++++ b/src/server.c
+@@ -40,6 +40,7 @@
+ #include <wlr/types/wlr_tearing_control_v1.h>
+ #include <wlr/types/wlr_text_input_v3.h>
+ #include <wlr/types/wlr_viewporter.h>
++#include <wlr/types/wlr_keyboard_shortcuts_inhibit_v1.h>
+ #include <wlr/types/wlr_xdg_foreign_registry.h>
+ #include <wlr/types/wlr_xdg_foreign_v1.h>
+ #include <wlr/types/wlr_xdg_foreign_v2.h>
+@@ -88,6 +89,42 @@
+ #define LAB_WLR_LINUX_DMABUF_VERSION 4
+ #define LAB_WLR_PRESENTATION_TIME_VERSION 2
+ 
++/* SekaiOS: keyboard-shortcuts-inhibit (server_init 에서 만든다) */
++struct sekai_inhibitor {
++	struct wlr_keyboard_shortcuts_inhibitor_v1 *inhibitor;
++	struct wl_listener destroy;
++};
++
++static void
++sekai_set_inhibit(struct wlr_surface *surface, bool on)
++{
++	struct view *view = surface ? view_from_wlr_surface(surface) : NULL;
++	if (view && view->inhibits_keybinds != on) {
++		view_toggle_keybinds(view);
++	}
++}
++
++static void
++sekai_handle_inhibitor_destroy(struct wl_listener *listener, void *data)
++{
++	struct sekai_inhibitor *si = wl_container_of(listener, si, destroy);
++	sekai_set_inhibit(si->inhibitor->surface, false);
++	wl_list_remove(&si->destroy.link);
++	free(si);
++}
++
++static void
++sekai_handle_new_inhibitor(struct wl_listener *listener, void *data)
++{
++	struct wlr_keyboard_shortcuts_inhibitor_v1 *inhibitor = data;
++	struct sekai_inhibitor *si = znew(*si);
++	si->inhibitor = inhibitor;
++	si->destroy.notify = sekai_handle_inhibitor_destroy;
++	wl_signal_add(&inhibitor->events.destroy, &si->destroy);
++	wlr_keyboard_shortcuts_inhibitor_v1_activate(inhibitor);
++	sekai_set_inhibit(inhibitor->surface, true);
++}
++
+ static void
+ reload_config_and_theme(void)
+ {
+@@ -305,6 +342,7 @@ allow_for_sandbox(const struct wlr_security_context_v1_state *security_state,
+ 		"zxdg_exporter_v1",
+ 		"zxdg_exporter_v2",
+ 		"zwp_idle_inhibit_manager_v1",
++		"zwp_keyboard_shortcuts_inhibit_manager_v1",   /* SekaiOS: 원격 데스크톱·VM 앱 (Flatpak) */
+ 		"zwp_pointer_constraints_v1",
+ 		"zxdg_output_manager_v1",
+ 	};
+@@ -786,6 +824,18 @@ server_init(void)
+ 	server.security_context_manager_v1 =
+ 		wlr_security_context_manager_v1_create(server.wl_display);
+ 	wlr_viewporter_create(server.wl_display);
++
++	/*
++	 * SekaiOS: keyboard-shortcuts-inhibit — 앱이 단축키를 잠시 가져간다 (설정 › 단축키의 새 키 입력받기,
++	 * 원격 데스크톱·가상 머신 창). 그 창이 초점일 때만 labwc 단축키가 쉰다 (view->inhibits_keybinds, ToggleKeybinds 와 같은 것)
++	 */
++	struct wlr_keyboard_shortcuts_inhibit_manager_v1 *ksi =
++		wlr_keyboard_shortcuts_inhibit_v1_create(server.wl_display);
++	if (ksi) {
++		static struct wl_listener new_inhibitor;
++		new_inhibitor.notify = sekai_handle_new_inhibitor;
++		wl_signal_add(&ksi->events.new_inhibitor, &new_inhibitor);
++	}
+ 	wlr_single_pixel_buffer_manager_v1_create(server.wl_display);
+ 	wlr_fractional_scale_manager_v1_create(server.wl_display,
+ 		LAB_WLR_FRACTIONAL_SCALE_V1_VERSION);
+diff --git a/src/xdg.c b/src/xdg.c
+index 6ddd745..6c4dfc1 100644
+--- a/src/xdg.c
++++ b/src/xdg.c
+@@ -24,6 +24,7 @@
+ #include "snap-constraints.h"
+ #include "view.h"
+ #include "ssd.h"
++#include "sekai-shell.h"
+ #include "view-impl-common.h"
+ #include "window-rules.h"
+ #include "workspaces.h"
+@@ -981,6 +982,8 @@ handle_xdg_activation_request(struct wl_listener *listener, void *data)
+ 
+ 	if (!token_data->had_valid_seat) {
+ 		wlr_log(WLR_INFO, "Denying focus request, seat wasn't supplied");
++		/* SekaiOS: 초점 없는 앱이 만든 토큰(wlroots 가 seat 를 지운다) — 백그라운드 앱의 주의 끌기. 깜빡이게 */
++		sekai_shell_view_urgent(view);
+ 		return;
+ 	}
+ 
+@@ -1001,6 +1004,17 @@ handle_xdg_activation_request(struct wl_listener *listener, void *data)
+ 		return;
+ 	}
+ 
++	/*
++	 * SekaiOS: 윈도우·WorldLink 처럼 근거 없는 활성화로 초점을 뺏지 않는다 — 토큰에 만든 표면이 없으면
++	 * (백그라운드 앱의 알림·벨 등) 셸이 작업 표시줄 단추를 깜빡이게만. 사용자가 실행한 앱(시작 메뉴·작업 표시줄이
++	 * 제 표면으로 토큰을 만든다)은 그대로 초점. 셸이 없으면 원래대로
++	 */
++	if (!token_data->had_valid_surface && sekai_shell_active() && view != server.active_view) {
++		wlr_log(WLR_INFO, "sekai: activation without a source surface - urgent instead of focus");
++		sekai_shell_view_urgent(view);
++		return;
++	}
++
+ 	wlr_log(WLR_DEBUG, "Activating surface");
+ 	desktop_focus_view(view, /*raise*/ true);
+ }
+diff --git a/src/xwayland.c b/src/xwayland.c
+index 13b9593..64d0e21 100644
+--- a/src/xwayland.c
++++ b/src/xwayland.c
+@@ -9,6 +9,7 @@
+ #include <wlr/types/wlr_seat.h>
+ #include <wlr/types/wlr_xcursor_manager.h>
+ #include <wlr/xwayland.h>
++#include <xcb/xcb_icccm.h>
+ #include "buffer.h"
+ #include "common/array.h"
+ #include "common/macros.h"
+@@ -23,6 +24,7 @@
+ #include "view.h"
+ #include "ssd.h"
+ #include "view-impl-common.h"
++#include "sekai-shell.h"
+ #include "window-rules.h"
+ #include "workspaces.h"
+ 
+@@ -437,6 +439,7 @@ handle_destroy(struct wl_listener *listener, void *data)
+ 	wl_list_remove(&xwayland_view->set_strut_partial.link);
+ 	wl_list_remove(&xwayland_view->set_window_type.link);
+ 	wl_list_remove(&xwayland_view->set_icon.link);
++	wl_list_remove(&xwayland_view->set_hints.link);
+ 	wl_list_remove(&xwayland_view->focus_in.link);
+ 
+ 	wl_list_remove(&xwayland_view->on_view.always_on_top.link);
+@@ -656,6 +659,19 @@ handle_set_strut_partial(struct wl_listener *listener, void *data)
+ 	}
+ }
+ 
++/* SekaiOS: X11 긴급 힌트(WM_HINTS UrgencyHint) — 초점 창이 아니면 셸이 작업 표시줄 단추를 깜빡이게 */
++static void
++handle_set_hints(struct wl_listener *listener, void *data)
++{
++	struct xwayland_view *xwayland_view =
++		wl_container_of(listener, xwayland_view, set_hints);
++	struct wlr_xwayland_surface *xsurface = xwayland_view->xwayland_surface;
++	if (xsurface && xsurface->hints
++			&& (xsurface->hints->flags & XCB_ICCCM_WM_HINT_X_URGENCY)) {
++		sekai_shell_view_urgent(&xwayland_view->base);
++	}
++}
++
+ static void
+ handle_set_icon(struct wl_listener *listener, void *data)
+ {
+@@ -1038,6 +1054,7 @@ xwayland_view_create(struct wlr_xwayland_surface *xsurface, bool mapped)
+ 	CONNECT_SIGNAL(xsurface, xwayland_view, set_strut_partial);
+ 	CONNECT_SIGNAL(xsurface, xwayland_view, set_window_type);
+ 	CONNECT_SIGNAL(xsurface, xwayland_view, set_icon);
++	CONNECT_SIGNAL(xsurface, xwayland_view, set_hints);
+ 	CONNECT_SIGNAL(xsurface, xwayland_view, focus_in);
+ 
+ 	/* Events from the view itself */

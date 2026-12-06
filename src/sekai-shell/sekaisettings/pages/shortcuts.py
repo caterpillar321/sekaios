@@ -103,7 +103,9 @@ class CaptureDialog(Gtk.Dialog):
         self._captured = True
         if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
             hyprctl("dispatch", "submap", CAPTURE_SUBMAP)
-        elif kb.x11_session():
+        else:
+            # X11 은 키보드 붙잡기, labwc 등 웨이랜드는 GTK 가 같은 붙잡기를 keyboard-shortcuts-inhibit 로 바꿔 보낸다
+            #   (합성기 단축키가 이 창이 초점인 동안 쉰다 — labwc 패치 0013)
             gw = self.get_window()
             seat = Gdk.Display.get_default().get_default_seat()
             if gw is not None and seat is not None:
@@ -114,7 +116,7 @@ class CaptureDialog(Gtk.Dialog):
     def _end(self, focus=False):
         """focus: 초점을 잃어서 — Hyprland 에선 다른 창을 쓰는 동안 단축키가 죽지 않게 되돌린다.
         X11 의 붙잡기는 그 자신이 초점 바뀜을 일으키므로 창이 닫힐 때만 놓는다"""
-        if not self._captured or (focus and self._grab_seat is not None):
+        if not self._captured or (focus and self._grab_seat is not None and kb.x11_session()):
             return
         self._captured = False
         if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):

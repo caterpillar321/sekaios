@@ -47,6 +47,9 @@ SKIP_CLASSES = {"", "lxpolkit", "polkit-gnome-authentication-agent-1", "polkit-a
 
 
 # 제목 표시줄(hyprbars)을 빼는 창 — hyprland.conf 의 nobar 규칙과 같게
+# 기억한 크기가 없을 때의 첫 창 크기 — WorldLink 는 windowrulev2 size 950 620 로도 한다. labwc 의 창 규칙(ResizeTo)은
+#   처음 커밋 처리와 겹쳐 앱의 원래 크기로 되돌아가서(메인 PC 확인) 셸이 맡는다
+DEFAULT_SIZES = {"foot": (950, 620), "kitty": (950, 620), "org.sekaios.Nenerobo": (950, 620)}
 NOBAR = re.compile(r"^(chromium|google-chrome.*)$")      # 그 밖의 앱은 WorldLink 가 알려 주는 sekaiCSD 로
 #   클래스 → 처음 제목. 파일 탐색기는 본 창만 제목 표시줄을 스스로 그린다 (대화상자는 hyprbars)
 NOBAR_TITLED = {"org.sekaios.Files": re.compile(r"^org\.sekaios\.Files$")}
@@ -786,7 +789,7 @@ class WindowManager:
             return False
         self.mains.add(addr)
         cls = c.get("class") or ""
-        want = self.sizes.get(cls)
+        want = self.sizes.get(cls) or DEFAULT_SIZES.get(cls)      # 기억이 없으면 앱별 기본 크기 (터미널)
         if not want or not c.get("floating") or c.get("fullscreen") or is_max(c):
             return False
         ax, ay, aw, ah = self._work_area(c)

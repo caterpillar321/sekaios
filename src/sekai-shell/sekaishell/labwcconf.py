@@ -87,7 +87,11 @@ def build_rc(store, src, theme_ok=False):
     # 터치패드 끄기 (Fn 키·설정) — 끄면 터치패드는 커서를 움직이지 않는다
     _set(li, "device/sendEventsMode", "yes" if i.get("tp_enabled", True) else "no", {"category": "touchpad"})
     _set(root, "focus/followMouse", _yes(int(i.get("follow_mouse", 2)) == 1))
-    _set(root, "core/sekaiAnimations", _yes(a.get("animations", True)))      # 애니메이션 효과 — 다시 읽으면 바로
+    # 그래픽 가속 없이 CPU 로 그리는 중이면(hw-env.sh 가 SEKAI_SOFTWARE_RENDER=1) 흐림·그림자·애니메이션을 끈다 (WorldLink 와 같게)
+    soft = bool(os.environ.get("SEKAI_SOFTWARE_RENDER"))
+    _set(root, "core/sekaiAnimations", _yes(a.get("animations", True) and not soft))  # 애니메이션 효과 — 다시 읽으면 바로
+    # 화면 가장자리 여백 (설정 › 개인 설정) — 최대화·가장자리로 옮기기에서 화면 끝과 띄우는 거리 (WorldLink gaps_out)
+    _set(root, "core/gap", max(0, int(a.get("gaps_out", 0) or 0)))
     # 데스크톱 개수·이름 — 설정 › 멀티태스킹 · Win+Ctrl+D/F4 · 작업 보기 (sekaishell/desktops.py 가 저장)
     try:
         from . import desktops
@@ -106,7 +110,7 @@ def build_rc(store, src, theme_ok=False):
     except Exception as e:
         dbg("[labwcconf] 데스크톱", e)
     # 흐림 끄기 — 셸 화면(작업 표시줄·메뉴 등)의 흐림 규칙을 모두 끈다 (WorldLink decoration:blur:enabled false)
-    if not a.get("blur", True):
+    if not a.get("blur", True) or soft:
         for lr in root.iter("layerRule"):
             if lr.get("blur"):
                 lr.set("blur", "no")
@@ -125,7 +129,7 @@ def build_rc(store, src, theme_ok=False):
     except Exception as e:
         dbg("[labwcconf] 아이콘 테마", e)
     _set(th, "cornerRadius", int(a.get("rounding", 8)))
-    _set(th, "dropShadows", _yes(a.get("shadow", True)))
+    _set(th, "dropShadows", _yes(a.get("shadow", True) and not soft))
     return '<?xml version="1.0"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
 
 

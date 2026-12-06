@@ -37,6 +37,7 @@ _PROTOS = ["wlr-foreign-toplevel-management-unstable-v1.xml", "sekai-shell-unsta
 W_MAXIMIZED, W_MINIMIZED, W_ACTIVATED, W_FULLSCREEN = 0, 1, 2, 3
 # sekai_window_v1.state (비트)
 S_MAXIMIZED, S_MINIMIZED, S_ACTIVATED, S_FULLSCREEN, S_ONTOP, S_STICKY, S_TILED = 1, 2, 4, 8, 16, 32, 64
+S_FIXED = 128                     # 6판: 앱이 크기를 못 박았다 (최소 = 최대) — WorldLink 의 sekaiFixed
 
 
 def _modules():
@@ -130,8 +131,9 @@ class WlrHypr:
         if "wl_seat" in found:
             self.seat = reg.bind(found["wl_seat"][0], WlSeat, min(found["wl_seat"][1], 7))
         if "sekai_shell_v1" in found:
-            # 2판: 창의 pid · 3판: 터치패드 제스처 · 4판: 셸 화면 목록 · 5판: 커서 자리 (옛 labwc 는 그 아래 — 아는 만큼만)
-            self.sekai_ver = min(found["sekai_shell_v1"][1], 5)
+            # 2판: 창의 pid · 3판: 터치패드 제스처 · 4판: 셸 화면 목록 · 5판: 커서 자리
+            #   6판: 커서 옮기기 · 돋보기 초점 · 주의 끌기(urgent) · 크기 고정 (옛 labwc 는 그 아래 — 아는 만큼만)
+            self.sekai_ver = min(found["sekai_shell_v1"][1], 6)
             self.sekai = reg.bind(found["sekai_shell_v1"][0], SekaiMgr, self.sekai_ver)
             self.sekai.dispatcher["window"] = self._s_new
             self.sekai.dispatcher["drag_begin"] = self._s_drag_begin
@@ -186,7 +188,15 @@ class WlrHypr:
                 "desktop": 1, "done": False, "box": None, "extid": "", "pid": 0}
 
     def _s_outputs_done(self, _m):
+        old = {o[0] for o in self.outs}
         self.outs, self._outs_pending = self._outs_pending, []
+        new = {o[0] for o in self.outs}
+        # Hyprland 처럼 모니터를 꽂고 빼면 알린다 — 다른 모니터의 작업 표시줄·창 자리 기억이 다시 본다
+        for name in sorted(new - old):
+            if old:
+                self._emit("monitoradded", name)
+        for name in sorted(old - new):
+            self._emit("monitorremoved", name)
 
     def _closed(self, n):
         w = self.wins.pop(n, None)
@@ -217,6 +227,8 @@ class WlrHypr:
         # 창 캡처(미리보기·작업 보기)용 — ext-foreign-toplevel-list 핸들의 identifier (옛 labwc 는 안 보낸다)
         h.dispatcher["toplevel_identifier"] = lambda _h, ident: w.__setitem__("extid", ident)
         h.dispatcher["pid"] = lambda _h, pid: w.__setitem__("pid", pid)          # 작업 관리자·접근성 (옛 labwc 는 안 보낸다)
+        # 6판: 주의를 끈다 — 합성기가 초점을 주지 않은 활성화 요청·X11 긴급 힌트 (작업 표시줄이 깜빡인다)
+        h.dispatcher["urgent"] = lambda _h: holder.get("n") is not None and self._emit("urgent", format(holder["n"], "x"))
         pending = {}
 
         def on_state(_h, s):
@@ -380,6 +392,7 @@ class WlrHypr:
              "pinned": bool(st & S_STICKY), "sekaiOnTop": bool(st & S_ONTOP),
              "fullscreen": 2 if st & S_FULLSCREEN else 0, "fullscreenClient": 0,
              "sekaiMaximized": bool(st & S_MAXIMIZED), "sekaiMinimized": bool(st & S_MINIMIZED),
+             "sekaiFixed": bool(st & S_FIXED),
              "focusHistoryID": self.order.index(n) if n in self.order else len(self.order)}
         if w["parent"]:
             c["sekaiParent"] = "0x" + format(w["parent"], "x")
@@ -617,6 +630,20 @@ class WlrHypr:
             elif verb == "sekaizoom" and s:
                 level = float(arg or 1.0)
                 self.sekai.set_magnifier(1 if level > 1.0 else 0, level)
+            elif verb == "sekaizoomfocus" and s and self.sekai_ver >= 6:
+                # 돋보기가 키보드 초점·글자 커서를 따라간다 (a11y.py) — 커서가 움직이면 합성기가 다시 커서를 따른다
+                v = arg.split()
+                if len(v) == 2:
+                    self.sekai.set_magnifier_focus(1, int(float(v[0])), int(float(v[1])))
+                else:
+                    self.sekai.set_magnifier_focus(0, 0, 0)
+            elif verb == "movecursor" and s and self.sekai_ver >= 6:
+                v = arg.split()
+                self.sekai.warp_cursor(int(float(v[0])), int(float(v[1])))
+            elif verb == "focusmonitor":
+                pass                          # labwc 는 초점 모니터가 따로 없다 — 커서가 있는 출력이 그것 (movecursor 로)
+            elif verb == "movewindow" and arg.strip().startswith("mon:") and s:
+                self._move_to_monitor(arg.strip()[4:5])
             elif verb == "exec":
                 subprocess.Popen(["sh", "-c", arg], start_new_session=True,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -628,6 +655,38 @@ class WlrHypr:
         except Exception:
             return "error"
         return "ok"
+
+    def _move_to_monitor(self, d):
+        """Win+Shift+← → — 지금 창을 옆 모니터로 (윈도우처럼 끝에서 돌아간다). 자리는 쓸 수 있는 영역 안의
+        같은 비율로, 넘치면 줄인다. 최대화한 창은 옮긴 뒤 다시 최대화 (labwc 는 창이 있는 출력에서 최대화한다)"""
+        _n, w = self._active()
+        if not w or len(self.outs) < 2 or w["state"] & S_FULLSCREEN:
+            return
+        gx, gy, cw, ch, et, er, eb, el = w["geo"]
+        cur = self._out_of(gx + cw / 2, gy + ch / 2)
+        order = sorted(range(len(self.outs)), key=lambda i: (self.outs[i][1], self.outs[i][2]))
+        k = order.index(cur) if cur in order else 0
+        tgt = self.outs[order[(k + (1 if d == "r" else -1)) % len(order)]]
+        src = self.outs[cur]
+        sx, sy, sw, sh = src[5:9]
+        tx, ty, tw, th = tgt[5:9]
+        maxed = bool(w["state"] & S_MAXIMIZED)
+        if maxed:
+            w["h"].set_maximized(0)
+        fw = min(cw, tw - el - er)
+        fh = min(ch, th - et - eb)
+        rx = (gx - el - sx) / max(1, sw - (cw + el + er)) if sw > cw + el + er else 0.5
+        ry = (gy - et - sy) / max(1, sh - (ch + et + eb)) if sh > ch + et + eb else 0.5
+        nx = tx + el + max(0.0, min(1.0, rx)) * max(0, tw - (fw + el + er))
+        ny = ty + et + max(0.0, min(1.0, ry)) * max(0, th - (fh + et + eb))
+        self._place(w, x=nx, y=ny, fw=fw, fh=fh)
+        if maxed:
+            def again():
+                if self.wins.get(w.get("id")) is w:
+                    w["h"].set_maximized(1)
+                    self.d.flush()
+                return False
+            GLib.timeout_add(120, again)
 
     def _switch(self, n):
         if self.wsm is not None and 1 <= n <= len(self.ws):

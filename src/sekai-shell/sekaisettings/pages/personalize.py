@@ -287,10 +287,12 @@ def build_appearance(store):
     row(s, "화면 가장자리 여백", None,
         control=slider(a["gaps_out"], 0, 60, 1,
                        lambda v: store.set("appearance", "gaps_out", v)))
-    row(s, "비활성 창 투명도", "1.00 이면 불투명",
-        control=slider(a["inactive_opacity"], 0.5, 1.0, 0.01,
-                       lambda v: store.set("appearance", "inactive_opacity", v),
-                       digits=2))
+    if not os.environ.get("LABWC_PID"):
+        # labwc 엔 아직 없다 (창 내용·제목줄을 함께 흐리게 하는 것 — 나중에). 설정 값은 그대로 남아 WorldLink 에서 쓴다
+        row(s, "비활성 창 투명도", "1.00 이면 불투명",
+            control=slider(a["inactive_opacity"], 0.5, 1.0, 0.01,
+                           lambda v: store.set("appearance", "inactive_opacity", v),
+                           digits=2))
 
     s = p.section("효과")
     row(s, "애니메이션", "창이 열리고 닫힐 때의 움직임",
