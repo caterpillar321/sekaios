@@ -2752,8 +2752,13 @@ def main():
         if name != "sekaigesture" or not sekai_conf("input", "gesture3", True):
             return
         kind, _, rest = arg.strip().partition(",")
-        direction = rest.partition(",")[2]
+        fingers, _, direction = rest.partition(",")
         if kind != "swipe":
+            return
+        if fingers == "4":
+            # 네 손가락 좌우 = 데스크톱 넘기기 (labwc — WorldLink 는 합성기가 직접 한다). 왼쪽으로 쓸면 오른쪽 데스크톱
+            if direction in ("left", "right"):
+                GLib.idle_add(lambda: (desktop("next" if direction == "left" else "prev"), False)[1])
             return
         if direction == "up" and wm._desk_shown:
             GLib.idle_add(wm.show_desktop)                # 바탕 화면을 보던 중 — 창들을 되살린다 (윈도우처럼)

@@ -127,8 +127,8 @@ class WlrHypr:
         if "wl_seat" in found:
             self.seat = reg.bind(found["wl_seat"][0], WlSeat, min(found["wl_seat"][1], 7))
         if "sekai_shell_v1" in found:
-            # 2판: 창의 pid (옛 labwc 는 1판까지 — 아는 만큼만 묶는다)
-            self.sekai = reg.bind(found["sekai_shell_v1"][0], SekaiMgr, min(found["sekai_shell_v1"][1], 2))
+            # 2판: 창의 pid · 3판: 터치패드 제스처 (옛 labwc 는 그 아래 — 아는 만큼만 묶는다)
+            self.sekai = reg.bind(found["sekai_shell_v1"][0], SekaiMgr, min(found["sekai_shell_v1"][1], 3))
             self.sekai.dispatcher["window"] = self._s_new
             self.sekai.dispatcher["drag_begin"] = self._s_drag_begin
             self.sekai.dispatcher["drag_motion"] = lambda _m, x, y: self._emit("sekaidrag", f"move,{x},{y}")
@@ -137,6 +137,9 @@ class WlrHypr:
             # 출력마다 상자와 쓸 수 있는 상자(작업 표시줄 등 뺀 것) — monitors 의 이름·reserved 로 (스냅이 패널을 덮지 않게)
             self.sekai.dispatcher["output"] = lambda _m, *o: self._outs_pending.append(o)
             self.sekai.dispatcher["outputs_done"] = self._s_outputs_done
+            # 세 손가락 이상 쓸기 — WorldLink 의 sekaigesture 와 같은 꼴로 (패널의 on_gesture 가 받는다)
+            self.sekai.dispatcher["gesture"] = lambda _m, kind, fingers, direction: self._emit(
+                "sekaigesture", f"{kind},{fingers},{direction}")
         elif "zwlr_foreign_toplevel_manager_v1" in found:
             n, v = found["zwlr_foreign_toplevel_manager_v1"]
             self.wlr = reg.bind(n, WlrMgr, min(v, 3))
