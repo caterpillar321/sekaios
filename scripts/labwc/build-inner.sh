@@ -63,6 +63,11 @@ prepare() {
             local dev; dev=$(dpkg-query -W -f='${Package}\n' 'libscenefx*-dev' 2>/dev/null | head -1)
             [ -n "$dev" ] || die "SceneFX 개발 패키지가 안 깔림 (scenefx 를 먼저 빌드)"
             sed -i "0,/^Build-Depends:/s//Build-Depends: $dev,/" debian/control
+            # 실행 의존성도 방금 만든 SceneFX 이상으로 — 우리 패치가 SceneFX 에 더한 함수(wlr_scene_*_sekai_*)를
+            #   쓰므로, 옛 SceneFX 와 짝지어지면 labwc 가 뜨지 못한다 (shlibs 는 >= 0.5+ds 만 건다)
+            local rt; rt=$(dpkg-query -W -f='${Version}' libscenefx-0.5 2>/dev/null)
+            [ -n "$rt" ] || die "SceneFX 실행 패키지가 안 깔림"
+            sed -i "0,/^Depends:/s//Depends: libscenefx-0.5 (>= $rt),/" debian/control
             ;;
     esac
 }

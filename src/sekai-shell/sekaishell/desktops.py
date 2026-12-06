@@ -125,6 +125,15 @@ def hyprland():
     return bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"))
 
 
+def labwc():
+    return not hyprland() and bool(os.environ.get("LABWC_PID"))
+
+
+def _nonhypr():
+    """Hyprland 가 아닌 합성기 — 패널은 흉내층(_backend), 설정 앱처럼 흉내층이 없는 곳은 sekai-hyprctl 로"""
+    return not hyprland() and (_backend is not None or labwc())
+
+
 # Hyprland 가 아닌 합성기(labwc)에서는 패널이 만든 흉내층(sekaishell.wlr.WlrHypr — ext-workspace·우리 규약)으로 간다.
 #   데스크톱 이름 규칙(keyword workspace)·여러 명령 묶기(--batch)·cursorpos 는 그쪽에 없어 그냥 넘긴다.
 _backend = None
@@ -156,7 +165,9 @@ def _dispatch_later(cmd, ms=350):
 def _ctl(*args, js=False):
     if _backend is not None and not hyprland():
         return _ctl_backend(args, js)
-    cmd = ["hyprctl"] + (["-j"] if js else []) + [str(a) for a in args]
+    # 설정 앱 등 흉내층이 없는 곳 (labwc) — sekai-hyprctl 이 그때그때 흉내층을 붙여 답한다
+    tool = "sekai-hyprctl" if labwc() else "hyprctl"
+    cmd = [tool] + (["-j"] if js else []) + [str(a) for a in args]
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=3).stdout
     except Exception as e:
@@ -171,7 +182,7 @@ def _ctl(*args, js=False):
 
 
 def _batch(cmds):
-    if _backend is not None and not hyprland():
+    if _nonhypr():
         for c in cmds:                                  # 흉내층은 묶어 보내기가 없다 — 하나씩
             verb, _, rest = c.partition(" ")
             _ctl(verb, rest)
@@ -192,7 +203,7 @@ class Live:
         self.focused_mon = None
         # labwc: 데스크톱은 모든 모니터가 함께 쓰고 개수는 합성기가 정한다 (ext-workspace) — 그 개수를 그대로
         self.fixed = None
-        if _backend is not None and not hyprland():
+        if _nonhypr():
             self.fixed = len(_ctl("workspaces", js=True) or []) or None
         for w in _ctl("workspaces", js=True) or []:
             if isinstance(w, dict) and isinstance(w.get("id"), int) and w["id"] > 0:

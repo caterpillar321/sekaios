@@ -1,0 +1,53 @@
+diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
+index 9b90501..1d642d1 100644
+--- a/types/scene/wlr_scene.c
++++ b/types/scene/wlr_scene.c
+@@ -470,6 +470,21 @@ static void transform_output_box(struct wlr_box *box, const struct render_data *
+ 	wlr_box_transform(box, box, transform, data->trans_width, data->trans_height);
+ }
+ 
++/*
++ * SekaiOS: 창 영역(테두리 고리의 안쪽·CSD 창의 잘라 낼 상자)을 화면 픽셀로 바꿀 때는 안쪽으로 — 왼쪽·위는 올림,
++ * 오른쪽·아래는 내림. 반올림하면 분수 배율에서 경계 칸에 창 바깥(GTK 의 그림자·외곽선)이 반 픽셀까지 섞여
++ * 테두리 안쪽에 둘째 줄이 보였다. 고리와 잘라 낼 상자가 같은 함수를 써서 둘 사이에 틈이 생기지 않는다
++ */
++static void transform_output_box_inward(struct wlr_box *box, const struct render_data *data) {
++	const double eps = 0.01;
++	double s = data->scale;
++	int x0 = (int)ceil(box->x * s - eps), y0 = (int)ceil(box->y * s - eps);
++	int x1 = (int)floor((box->x + box->width) * s + eps), y1 = (int)floor((box->y + box->height) * s + eps);
++	*box = (struct wlr_box){ x0, y0, x1 > x0 ? x1 - x0 : 0, y1 > y0 ? y1 - y0 : 0 };
++	enum wl_output_transform transform = wlr_output_transform_invert(data->transform);
++	wlr_box_transform(box, box, transform, data->trans_width, data->trans_height);
++}
++
+ static void scene_output_damage(struct wlr_scene_output *scene_output,
+ 		const pixman_region32_t *damage) {
+ 	struct wlr_output *output = scene_output->output;
+@@ -2033,7 +2048,7 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+ 		struct fx_corner_radii rect_corners = scene_rect->corners;
+ 
+ 		if (scene_rect->sekai_ring > 0) {
+-			// SekaiOS 테두리 고리: 안쪽 상자를 화면 픽셀로 반올림하고 그 바깥에 고정 두께
++			// SekaiOS 테두리 고리: 안쪽 상자를 화면 픽셀로 (안쪽으로) 맞추고 그 바깥에 고정 두께
+ 			int m = (int)ceilf(scene_rect->sekai_ring) + 1;
+ 			struct wlr_box inner = {
+ 				.x = x + m, .y = y + m,
+@@ -2042,7 +2057,7 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+ 			if (inner.width <= 0 || inner.height <= 0) {
+ 				break;
+ 			}
+-			transform_output_box(&inner, data);
++			transform_output_box_inward(&inner, data);   // 안쪽으로 (CSD 잘라 낼 상자와 같게)
+ 			int t = (int)lroundf(scene_rect->sekai_ring * data->scale);
+ 			if (t < 1) {
+ 				t = 1;
+@@ -2233,7 +2248,7 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+ 				.x = x + scene_buffer->sekai_clip.x, .y = y + scene_buffer->sekai_clip.y,
+ 				.width = scene_buffer->sekai_clip.width, .height = scene_buffer->sekai_clip.height,
+ 			};
+-			transform_output_box(&sekai_clip_box, data);
++			transform_output_box_inward(&sekai_clip_box, data);   // 안쪽으로 — 경계 칸에 창 바깥이 섞이지 않게
+ 			tex_options.clip_box = &sekai_clip_box;
+ 			if (fx_corner_fradii_is_empty(&tex_options.corners)) {
+ 				// 모서리가 없어도 효과 셰이더를 써야 잘린다 (아주 작은 반지름)

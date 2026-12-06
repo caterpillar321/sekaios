@@ -26,7 +26,7 @@ class MultitaskingPage:
         self.store = store
         self.p = Page("멀티태스킹", "가상 데스크톱을 만들고 이름을 붙입니다. 작업 표시줄과 Alt+Tab 에 "
                                   "어느 데스크톱의 창을 보일지도 정합니다.")
-        self.live = desktops.hyprland()
+        self.live = desktops.hyprland() or desktops.labwc()      # labwc 도 가상 데스크톱이 있다 (ext-workspace)
         if not self.live:
             self.p.add_widget(_notice("기본 화면 모드에서는 가상 데스크톱을 쓸 수 없습니다. "
                                       "아래 설정은 보통 화면 모드에서 적용됩니다."))

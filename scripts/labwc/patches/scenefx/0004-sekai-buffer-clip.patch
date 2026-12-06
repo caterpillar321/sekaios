@@ -1,0 +1,78 @@
+diff --git a/include/scenefx/types/wlr_scene.h b/include/scenefx/types/wlr_scene.h
+index e220bcb..15b7b72 100644
+--- a/include/scenefx/types/wlr_scene.h
++++ b/include/scenefx/types/wlr_scene.h
+@@ -240,6 +240,12 @@ struct wlr_scene_buffer {
+ 	 */
+ 	struct wlr_scene_output *primary_output;
+ 
++	/*
++	 * SekaiOS: 그릴 창 영역 (노드 기준 논리 좌표, 비면 끈다) — 이 상자 바깥(앱이 그린 그림자 여백)은 그리지
++	 * 않고, corners 도 이 상자에 적용한다. 앱이 제목줄을 그리는 창(크롬·GTK4)을 WorldLink 처럼 둥글게.
++	 * 클릭 판정은 그대로 (앱의 가장자리 크기 조절이 그대로 된다)
++	 */
++	struct wlr_box sekai_clip;
+ 	float opacity;
+ 	enum wlr_scale_filter_mode filter_mode;
+ 	struct wlr_fbox src_box;
+@@ -825,6 +831,9 @@ void wlr_scene_buffer_set_corner_radius(struct wlr_scene_buffer *scene_buffer,
+ void wlr_scene_buffer_set_corner_radii(struct wlr_scene_buffer *scene_buffer,
+ 	struct fx_corner_radii corner_radii);
+ 
++/** SekaiOS: 그릴 창 영역 (노드 기준 논리 좌표, NULL 이나 빈 상자면 끈다) */
++void wlr_scene_buffer_set_sekai_clip(struct wlr_scene_buffer *scene_buffer, const struct wlr_box *box);
++
+ void wlr_scene_buffer_set_transfer_function(struct wlr_scene_buffer *scene_buffer,
+ 	enum wlr_color_transfer_function transfer_function);
+ 
+diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
+index 183bc25..b3268ea 100644
+--- a/types/scene/wlr_scene.c
++++ b/types/scene/wlr_scene.c
+@@ -1661,6 +1661,15 @@ inline void wlr_scene_buffer_set_corner_radius(struct wlr_scene_buffer *scene_bu
+ 	wlr_scene_buffer_set_corner_radii(scene_buffer, corner_radii_all(radii));
+ }
+ 
++void wlr_scene_buffer_set_sekai_clip(struct wlr_scene_buffer *scene_buffer, const struct wlr_box *box) {
++	struct wlr_box b = box ? *box : (struct wlr_box){0};
++	if (wlr_box_equal(&scene_buffer->sekai_clip, &b)) {
++		return;
++	}
++	scene_buffer->sekai_clip = b;
++	scene_node_update(&scene_buffer->node, NULL);
++}
++
+ void wlr_scene_buffer_set_corner_radii(struct wlr_scene_buffer *scene_buffer,
+ 	struct fx_corner_radii corner_radii) {
+ 	if (fx_corner_radii_eq(scene_buffer->corners, corner_radii)) {
+@@ -2201,6 +2210,20 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+ 			.corners = fx_corner_radii_scale(buffer_corners, data->scale),
+ 			.clipped_region = {0},
+ 		};
++		// SekaiOS: 그릴 창 영역 — 그 바깥은 버리고 모서리도 그 상자에 (효과 셰이더가 clip_box 기준으로 자른다)
++		struct wlr_box sekai_clip_box;
++		if (!wlr_box_empty(&scene_buffer->sekai_clip)) {
++			sekai_clip_box = (struct wlr_box){
++				.x = x + scene_buffer->sekai_clip.x, .y = y + scene_buffer->sekai_clip.y,
++				.width = scene_buffer->sekai_clip.width, .height = scene_buffer->sekai_clip.height,
++			};
++			transform_output_box(&sekai_clip_box, data);
++			tex_options.clip_box = &sekai_clip_box;
++			if (fx_corner_fradii_is_empty(&tex_options.corners)) {
++				// 모서리가 없어도 효과 셰이더를 써야 잘린다 (아주 작은 반지름)
++				tex_options.corners = (struct fx_corner_fradii){ 0.001f, 0.001f, 0.001f, 0.001f };
++			}
++		}
+ 
+ 		// TODO: Use the base wlr_render_pass_add_texture as a fast-path in the future
+ 		fx_render_pass_add_texture(fx_pass, &tex_options);
+@@ -2683,7 +2706,8 @@ static bool scene_buffer_is_black_opaque(struct wlr_scene_buffer *scene_buffer)
+ 		scene_buffer->single_pixel_buffer_color[2] == 0 &&
+ 		scene_buffer->single_pixel_buffer_color[3] == UINT32_MAX &&
+ 		scene_buffer->opacity == 1.0 &&
+-		fx_corner_radii_is_empty(&scene_buffer->corners);
++		fx_corner_radii_is_empty(&scene_buffer->corners) &&
++		wlr_box_empty(&scene_buffer->sekai_clip);
+ }
+ 
+ static bool scene_rect_is_black_opaque(struct wlr_scene_rect *scene_rect) {

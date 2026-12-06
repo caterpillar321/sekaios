@@ -1,0 +1,183 @@
+diff --git a/render/fx_renderer/shaders.c b/render/fx_renderer/shaders.c
+index 51cfe90..fff8486 100644
+--- a/render/fx_renderer/shaders.c
++++ b/render/fx_renderer/shaders.c
+@@ -1,6 +1,8 @@
+ #include <EGL/egl.h>
+ #include <stdio.h>
++#include <stdbool.h>
+ #include <stdlib.h>
++#include <string.h>
+ #include <wlr/util/log.h>
+ #include <scenefx/types/fx/clipped_region.h>
+ 
+@@ -21,7 +23,7 @@
+ #include "blur2_frag_src.h"
+ #include "blur_effects_frag_src.h"
+ 
+-GLuint compile_shader(GLuint type, const GLchar *src) {
++static GLuint compile_shader_src(GLuint type, const GLchar *src, bool quiet) {
+ 	GLuint shader = glCreateShader(type);
+ 	glShaderSource(shader, 1, &src, NULL);
+ 	glCompileShader(shader);
+@@ -29,7 +31,9 @@ GLuint compile_shader(GLuint type, const GLchar *src) {
+ 	GLint ok;
+ 	glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+ 	if (ok == GL_FALSE) {
+-		wlr_log(WLR_ERROR, "Failed to compile shader");
++		if (!quiet) {
++			wlr_log(WLR_ERROR, "Failed to compile shader");
++		}
+ 		glDeleteShader(shader);
+ 		shader = 0;
+ 	}
+@@ -37,6 +41,39 @@ GLuint compile_shader(GLuint type, const GLchar *src) {
+ 	return shader;
+ }
+ 
++/*
++ * SekaiOS: fragment shaders always ask for highp. The upstream form
++ * (#ifdef GL_FRAGMENT_PRECISION_HIGH ... #else mediump) ended up in mediump on
++ * the NVIDIA driver, where it really is 16-bit: from buffer x/y 1024 on,
++ * gl_FragCoord and the box uniforms snap to whole pixels, so rounded corners,
++ * clipped regions and border rings were off by one pixel (one side doubled,
++ * the other missing). If a GPU cannot compile highp fragment shaders, fall back
++ * to mediump so the compositor still starts.
++ */
++GLuint compile_shader(GLuint type, const GLchar *src) {
++	static const char hp[] = "precision highp float;";
++	static const char mp[] = "precision mediump float;";
++	const char *at = type == GL_FRAGMENT_SHADER ? strstr(src, hp) : NULL;
++	GLuint shader = compile_shader_src(type, src, at != NULL);
++	if (shader || !at) {
++		return shader;
++	}
++
++	size_t len = strlen(src);
++	char *copy = malloc(len + sizeof(mp));
++	if (!copy) {
++		return 0;
++	}
++	size_t head = at - src;
++	memcpy(copy, src, head);
++	memcpy(copy + head, mp, sizeof(mp) - 1);
++	strcpy(copy + head + sizeof(mp) - 1, at + sizeof(hp) - 1);
++	wlr_log(WLR_INFO, "highp fragment shader failed to compile, retrying with mediump");
++	shader = compile_shader_src(type, copy, false);
++	free(copy);
++	return shader;
++}
++
+ GLuint link_program(const GLchar *frag_src) {
+ 	GLuint vert = compile_shader(GL_VERTEX_SHADER, common_vert_src);
+ 	if (!vert) {
+diff --git a/render/fx_renderer/shaders/blur_effects.frag b/render/fx_renderer/shaders/blur_effects.frag
+index c3d3246..4a96441 100644
+--- a/render/fx_renderer/shaders/blur_effects.frag
++++ b/render/fx_renderer/shaders/blur_effects.frag
+@@ -1,8 +1,5 @@
+-#ifdef GL_FRAGMENT_PRECISION_HIGH
++// SekaiOS: always ask for highp (see compile_shader in shaders.c)
+ precision highp float;
+-#else
+-precision mediump float;
+-#endif
+ 
+ varying vec2 v_texcoord;
+ uniform sampler2D tex;
+diff --git a/render/fx_renderer/shaders/box_shadow.frag b/render/fx_renderer/shaders/box_shadow.frag
+index 1cab7b5..d616ca9 100644
+--- a/render/fx_renderer/shaders/box_shadow.frag
++++ b/render/fx_renderer/shaders/box_shadow.frag
+@@ -1,10 +1,7 @@
+ // Writeup: https://madebyevan.com/shaders/fast-rounded-rectangle-shadows/
+ 
+-#ifdef GL_FRAGMENT_PRECISION_HIGH
++// SekaiOS: always ask for highp (see compile_shader in shaders.c)
+ precision highp float;
+-#else
+-precision mediump float;
+-#endif
+ 
+ varying vec4 v_color;
+ varying vec2 v_texcoord;
+diff --git a/render/fx_renderer/shaders/quad.frag b/render/fx_renderer/shaders/quad.frag
+index 93c9fe6..b1005ea 100644
+--- a/render/fx_renderer/shaders/quad.frag
++++ b/render/fx_renderer/shaders/quad.frag
+@@ -4,11 +4,8 @@
+ #error "Missing shader preamble"
+ #endif
+ 
+-#ifdef GL_FRAGMENT_PRECISION_HIGH
++// SekaiOS: always ask for highp (see compile_shader in shaders.c)
+ precision highp float;
+-#else
+-precision mediump float;
+-#endif
+ 
+ varying vec4 v_color;
+ varying vec2 v_texcoord;
+diff --git a/render/fx_renderer/shaders/quad_grad.frag b/render/fx_renderer/shaders/quad_grad.frag
+index fed138c..c66477f 100644
+--- a/render/fx_renderer/shaders/quad_grad.frag
++++ b/render/fx_renderer/shaders/quad_grad.frag
+@@ -1,10 +1,7 @@
+ #define LEN %d
+ 
+-#ifdef GL_FRAGMENT_PRECISION_HIGH
++// SekaiOS: always ask for highp (see compile_shader in shaders.c)
+ precision highp float;
+-#else
+-precision mediump float;
+-#endif
+ 
+ varying vec4 v_color;
+ varying vec2 v_texcoord;
+diff --git a/render/fx_renderer/shaders/quad_grad_round.frag b/render/fx_renderer/shaders/quad_grad_round.frag
+index 87d48d7..eb0590b 100644
+--- a/render/fx_renderer/shaders/quad_grad_round.frag
++++ b/render/fx_renderer/shaders/quad_grad_round.frag
+@@ -1,10 +1,7 @@
+ #define LEN %d
+ 
+-#ifdef GL_FRAGMENT_PRECISION_HIGH
++// SekaiOS: always ask for highp (see compile_shader in shaders.c)
+ precision highp float;
+-#else
+-precision mediump float;
+-#endif
+ 
+ varying vec4 v_color;
+ varying vec2 v_texcoord;
+diff --git a/render/fx_renderer/shaders/quad_round.frag b/render/fx_renderer/shaders/quad_round.frag
+index b059ee8..50fbbda 100644
+--- a/render/fx_renderer/shaders/quad_round.frag
++++ b/render/fx_renderer/shaders/quad_round.frag
+@@ -1,8 +1,5 @@
+-#ifdef GL_FRAGMENT_PRECISION_HIGH
++// SekaiOS: always ask for highp (see compile_shader in shaders.c)
+ precision highp float;
+-#else
+-precision mediump float;
+-#endif
+ 
+ varying vec4 v_color;
+ varying vec2 v_texcoord;
+diff --git a/render/fx_renderer/shaders/tex.frag b/render/fx_renderer/shaders/tex.frag
+index 11e3102..3c439fe 100644
+--- a/render/fx_renderer/shaders/tex.frag
++++ b/render/fx_renderer/shaders/tex.frag
+@@ -13,11 +13,8 @@
+ #extension GL_OES_EGL_image_external : require
+ #endif
+ 
+-#ifdef GL_FRAGMENT_PRECISION_HIGH
++// SekaiOS: always ask for highp (see compile_shader in shaders.c)
+ precision highp float;
+-#else
+-precision mediump float;
+-#endif
+ 
+ varying vec2 v_texcoord;
+ 
