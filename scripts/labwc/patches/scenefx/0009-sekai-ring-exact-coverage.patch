@@ -1,0 +1,148 @@
+diff --git a/include/render/fx_renderer/shaders.h b/include/render/fx_renderer/shaders.h
+index f3a2bd5..36f1b69 100644
+--- a/include/render/fx_renderer/shaders.h
++++ b/include/render/fx_renderer/shaders.h
+@@ -79,6 +79,7 @@ struct quad_round_shader {
+ 	GLint clip_size;
+ 	GLint clip_position;
+ 	struct shader_corner_radii clip_radius;
++	GLint sekai_exact;
+ };
+ 
+ bool link_quad_round_program(struct quad_round_shader *shader);
+diff --git a/include/scenefx/render/pass.h b/include/scenefx/render/pass.h
+index 0ef3750..2f7b299 100644
+--- a/include/scenefx/render/pass.h
++++ b/include/scenefx/render/pass.h
+@@ -126,9 +126,14 @@ void fx_render_pass_add_rect_grad(struct fx_gles_render_pass *render_pass,
+ void fx_render_pass_add_rounded_rect(struct fx_gles_render_pass *render_pass,
+ 	const struct fx_render_rounded_rect_options *options);
+ 
++/* SekaiOS: border ring — box/corners minus clipped_region, exact coverage */
++void fx_render_pass_add_sekai_ring(struct fx_gles_render_pass *render_pass,
++	const struct fx_render_rounded_rect_options *options);
++
+ /**
+  * Render a rounded rectangle with a gradient.
+  */
++
+ void fx_render_pass_add_rounded_rect_grad(struct fx_gles_render_pass *render_pass,
+ 	const struct fx_render_rounded_rect_grad_options *options);
+ 
+diff --git a/render/fx_renderer/fx_pass.c b/render/fx_renderer/fx_pass.c
+index 39b6226..0258c4e 100644
+--- a/render/fx_renderer/fx_pass.c
++++ b/render/fx_renderer/fx_pass.c
+@@ -633,8 +633,27 @@ void fx_render_pass_add_rect_grad(struct fx_gles_render_pass *pass,
+ 	TRACY_BOTH_ZONES_END;
+ }
+ 
++static void add_rounded_rect(struct fx_gles_render_pass *pass,
++		const struct fx_render_rounded_rect_options *fx_options, bool sekai_exact);
++
+ void fx_render_pass_add_rounded_rect(struct fx_gles_render_pass *pass,
+ 		const struct fx_render_rounded_rect_options *fx_options) {
++	add_rounded_rect(pass, fx_options, false);
++}
++
++/*
++ * SekaiOS: border ring (outer box/corners minus clipped_region) with exact area
++ * coverage at both edges. The regular path fades edges with smoothstep from a
++ * box inset by half a pixel, which made 1px round corners look faint and
++ * octagonal next to an ideal curve.
++ */
++void fx_render_pass_add_sekai_ring(struct fx_gles_render_pass *pass,
++		const struct fx_render_rounded_rect_options *fx_options) {
++	add_rounded_rect(pass, fx_options, true);
++}
++
++static void add_rounded_rect(struct fx_gles_render_pass *pass,
++		const struct fx_render_rounded_rect_options *fx_options, bool sekai_exact) {
+ 	const struct wlr_render_rect_options *options = &fx_options->base;
+ 
+ 	struct fx_renderer *renderer = pass->buffer->renderer;
+@@ -687,6 +706,7 @@ void fx_render_pass_add_rounded_rect(struct fx_gles_render_pass *pass,
+ 	glUniform2f(shader.clip_size, clipped_region_box->width, clipped_region_box->height);
+ 	glUniform2f(shader.clip_position, clipped_region_box->x, clipped_region_box->y);
+ 	uniform_corner_radii_set(&shader.clip_radius, clipped_region_corners);
++	glUniform1f(shader.sekai_exact, sekai_exact ? 1.0f : 0.0f);
+ 
+ 	struct fx_corner_fradii corners = fx_options->corners;
+ 	uniform_corner_radii_set(&shader.radius, &corners);
+diff --git a/render/fx_renderer/shaders.c b/render/fx_renderer/shaders.c
+index fff8486..781aed4 100644
+--- a/render/fx_renderer/shaders.c
++++ b/render/fx_renderer/shaders.c
+@@ -209,7 +209,7 @@ bool link_quad_grad_program(struct quad_grad_shader *shader, int max_len) {
+ }
+ 
+ bool link_quad_round_program(struct quad_round_shader *shader) {
+-	GLchar quad_src[4096];
++	GLchar quad_src[8192];
+ 	snprintf(quad_src, sizeof(quad_src), "%s\n%s", quad_round_frag_src,
+ 		corner_alpha_frag_src);
+ 
+@@ -235,6 +235,7 @@ bool link_quad_round_program(struct quad_round_shader *shader) {
+ 	shader->clip_radius.top_right = glGetUniformLocation(prog, "clip_radius_top_right");
+ 	shader->clip_radius.bottom_left = glGetUniformLocation(prog, "clip_radius_bottom_left");
+ 	shader->clip_radius.bottom_right = glGetUniformLocation(prog, "clip_radius_bottom_right");
++	shader->sekai_exact = glGetUniformLocation(prog, "sekai_exact");
+ 
+ 	return true;
+ }
+diff --git a/render/fx_renderer/shaders/quad_round.frag b/render/fx_renderer/shaders/quad_round.frag
+index 50fbbda..97e4027 100644
+--- a/render/fx_renderer/shaders/quad_round.frag
++++ b/render/fx_renderer/shaders/quad_round.frag
+@@ -11,6 +11,9 @@ uniform float radius_top_right;
+ uniform float radius_bottom_left;
+ uniform float radius_bottom_right;
+ 
++// SekaiOS: border ring drawn with exact area coverage (see fx_render_pass_add_sekai_ring)
++uniform float sekai_exact;
++
+ uniform vec2 clip_size;
+ uniform vec2 clip_position;
+ uniform float clip_radius_top_left;
+@@ -21,7 +24,28 @@ uniform float clip_radius_bottom_right;
+ float corner_alpha(vec2 size, vec2 position, bool is_cutout,
+ 		float radius_tl, float radius_tr, float radius_bl, float radius_br);
+ 
++// signed distance to a rounded box with exact edges at pos .. pos+size (inside < 0)
++float sekai_sd(vec2 p, vec2 pos, vec2 size, vec4 r) {
++	vec2 half_size = size * 0.5;
++	vec2 q = p - (pos + half_size);
++	float rad = q.x < 0.0 ? (q.y < 0.0 ? r.x : r.z) : (q.y < 0.0 ? r.y : r.w);
++	rad = min(rad, min(half_size.x, half_size.y));
++	vec2 d = abs(q) - half_size + rad;
++	return min(max(d.x, d.y), 0.0) + length(max(d, 0.0)) - rad;
++}
++
+ void main() {
++	if (sekai_exact > 0.5) {
++		// area of the pixel inside the outer curve minus area inside the inner curve
++		vec2 p = gl_FragCoord.xy;
++		float cov_out = clamp(0.5 - sekai_sd(p, position, size,
++			vec4(radius_top_left, radius_top_right, radius_bottom_left, radius_bottom_right)), 0.0, 1.0);
++		float cov_in = clamp(0.5 - sekai_sd(p, clip_position, clip_size,
++			vec4(clip_radius_top_left, clip_radius_top_right, clip_radius_bottom_left, clip_radius_bottom_right)), 0.0, 1.0);
++		gl_FragColor = v_color * max(cov_out - cov_in, 0.0);
++		return;
++	}
++
+ 	float quad_corner_alpha = corner_alpha(
+ 		size - 1.0,
+ 		position + 0.5,
+diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
+index fa8b6a0..f1a33e6 100644
+--- a/types/scene/wlr_scene.c
++++ b/types/scene/wlr_scene.c
+@@ -2102,7 +2102,7 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+ 					.corners = fin,
+ 				},
+ 			};
+-			fx_render_pass_add_rounded_rect(fx_pass, &ring);
++			fx_render_pass_add_sekai_ring(fx_pass, &ring);
+ 			break;
+ 		}
+ 

@@ -1,0 +1,46 @@
+diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
+index 1d642d1..fa8b6a0 100644
+--- a/types/scene/wlr_scene.c
++++ b/types/scene/wlr_scene.c
+@@ -2027,6 +2027,10 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+ 		.y = y,
+ 	};
+ 	scene_node_get_size(node, &dst_box.width, &dst_box.height);
++	// SekaiOS: 둥근 모서리를 깎을 상자 — 테두리 고리 안쪽(transform_output_box_inward)과 같은 상자여야 귀퉁이가
++	//   고리 밖으로 나가지 않는다 (흰 xterm 귀퉁이에서 고리 바깥에 흰 점이 비쳤다)
++	struct wlr_box sekai_round_box = dst_box;
++	transform_output_box_inward(&sekai_round_box, data);
+ 	transform_output_box(&dst_box, data);
+ 
+ 	pixman_region32_t opaque;
+@@ -2153,9 +2157,19 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+ 			//   둥근 사각형으로 — 네모로 그리면 창의 둥근 모서리가 안 깎인다
+ 			struct fx_corner_radii sp_corners = buffer_corners;
+ 			fx_corner_radii_transform(node_transform, &sp_corners);
++			// SekaiOS: 창 영역으로 자르는 버퍼(CSD 창의 하위 표면)면 그 창 영역 귀퉁이에서 깎고, 칠하기는 이 버퍼
++			//   자리(render_region)로 한정 — 안쪽 하위 표면이 제 귀퉁이에서 깎이지 않게
++			struct wlr_box sp_box = sekai_round_box;
++			if (!wlr_box_empty(&scene_buffer->sekai_clip)) {
++				sp_box = (struct wlr_box){
++					.x = x + scene_buffer->sekai_clip.x, .y = y + scene_buffer->sekai_clip.y,
++					.width = scene_buffer->sekai_clip.width, .height = scene_buffer->sekai_clip.height,
++				};
++				transform_output_box_inward(&sp_box, data);
++			}
+ 			struct fx_render_rounded_rect_options sp_options = {
+ 				.base = {
+-					.box = dst_box,
++					.box = sp_box,   // SekaiOS: 고리와 같은 안쪽 상자
+ 					.color = {
+ 						.r = (float)scene_buffer->single_pixel_buffer_color[0] / (float)UINT32_MAX,
+ 						.g = (float)scene_buffer->single_pixel_buffer_color[1] / (float)UINT32_MAX,
+@@ -2237,7 +2251,8 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+ 				.wait_timeline = scene_buffer->wait_timeline,
+ 				.wait_point = scene_buffer->wait_point,
+ 			},
+-			.clip_box = &dst_box,
++			// SekaiOS: 모서리가 있으면 고리와 같은 안쪽 상자로 깎는다
++			.clip_box = fx_corner_radii_is_empty(&buffer_corners) ? &dst_box : &sekai_round_box,
+ 			.corners = sekai_under_ring(fx_corner_radii_scale(buffer_corners, data->scale)),
+ 			.clipped_region = {0},
+ 		};
