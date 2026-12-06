@@ -42,7 +42,7 @@ def videos_dir():
 
 def _hypr(*args):
     try:
-        out = subprocess.run(["hyprctl", "-j", *args], capture_output=True, text=True, timeout=3).stdout
+        out = subprocess.run(["sekai-hyprctl", "-j", *args], capture_output=True, text=True, timeout=3).stdout
         return json.loads(out)
     except Exception:
         return None

@@ -74,7 +74,7 @@ def build_rc(store, src, theme_ok=False):
     _set(kb, "repeatDelay", int(i.get("repeat_delay", 600)))
     try:
         from . import keybinds
-        keybinds.labwc_remap(kb, store.get("keybinds"))     # 설정 › 단축키 (바꾼 키·끈 키·사용자 지정)
+        keybinds.labwc_apply(kb, store.get("keybinds"))     # 단축키는 hyprland.conf 목록 하나에서 (설정 › 단축키 반영)
     except Exception as e:
         dbg("[labwcconf] 단축키", e)
     li = _child(root, "libinput")

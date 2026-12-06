@@ -55,8 +55,8 @@ case "$1" in
         esac ;;
     snap)          call Snap "${2:-up}" ;;
     move)          call Move "${2:-left}" || case "$2" in                  # 셸이 없으면 옛 동작 (옆 모니터로)
-            left)  hyprctl dispatch movewindow mon:l ;;
-            right) hyprctl dispatch movewindow mon:r ;;
+            left)  sekai-hyprctl dispatch movewindow mon:l ;;
+            right) sekai-hyprctl dispatch movewindow mon:r ;;
         esac >/dev/null 2>&1 ;;
     taskview)      call TaskView ;;                            # 작업 보기 (Win+Tab) — Hyprland 밖 (labwc)
     showdesktop)   call ShowDesktop ;;                         # 바탕 화면 보기 (Win+D) — 다시 하면 되살린다
@@ -80,11 +80,11 @@ case "$1" in
     tile)          call Tile "${2:-pick}" "${3:-}" ;;         # 화면마다 자유 배치/타일링
     desktop)
         call Desktop "${2:-show}" "${3:-}" || case "$2" in
-            next) hyprctl dispatch workspace e+1 ;;
-            prev) hyprctl dispatch workspace e-1 ;;
-            go)   hyprctl dispatch workspace "$3" ;;
-            move) hyprctl dispatch movetoworkspace "$3" ;;
-            new)  hyprctl dispatch workspace emptym ;;
+            next) sekai-hyprctl dispatch workspace e+1 ;;
+            prev) sekai-hyprctl dispatch workspace e-1 ;;
+            go)   sekai-hyprctl dispatch workspace "$3" ;;
+            move) sekai-hyprctl dispatch movetoworkspace "$3" ;;
+            new)  sekai-hyprctl dispatch workspace emptym ;;
         esac >/dev/null 2>&1 ;;
     *)
         sed -n '3,29p' "$0" | sed 's/^# \{0,1\}//'

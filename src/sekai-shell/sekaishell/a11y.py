@@ -175,6 +175,8 @@ class A11y:
 
     # ── 돋보기 ──
     def _zoom(self):
+        if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+            return getattr(self, "_lw_zoom", 1.0)          # labwc — 우리가 건 배율을 기억한다
         try:
             v = (self.hypr.query("getoption cursor:zoom_factor") or {}).get("float")
             return float(v) if v else 1.0
@@ -192,8 +194,12 @@ class A11y:
             z = 1.0 if z > 1.0 else 1.0 + step
         else:
             z = 1.0
-        subprocess.run(["hyprctl", "keyword", "cursor:zoom_factor", f"{z:.2f}"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+            subprocess.run(["hyprctl", "keyword", "cursor:zoom_factor", f"{z:.2f}"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            self._lw_zoom = z                               # labwc — 우리 규약의 돋보기 (sekai_shell_v1.set_magnifier)
+            self.hypr.dispatch(f"sekaizoom {z:.2f}")
         (self.focus.start if z > 1.0 else self.focus.stop)()
         if z <= 1.0:
             self.hypr.dispatch("sekaizoomfocus off")

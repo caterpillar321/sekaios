@@ -31,11 +31,11 @@ def _largest(hmons):
 
 
 def hypr_monitors():
-    """hyprctl monitors (Hyprland 가 아니면 빈 목록)"""
-    if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+    """hyprctl monitors 모양 (웨이랜드가 아니면 빈 목록) — labwc 는 sekai-hyprctl 이 셸 흉내층으로 답한다"""
+    if not os.environ.get("WAYLAND_DISPLAY"):
         return []
     try:
-        out = subprocess.run(["hyprctl", "-j", "monitors"], capture_output=True, text=True, timeout=3).stdout
+        out = subprocess.run(["sekai-hyprctl", "-j", "monitors"], capture_output=True, text=True, timeout=3).stdout
         v = json.loads(out)
         return v if isinstance(v, list) else []
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -144,7 +144,7 @@ def migrate_display_keys():
     if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
         return
     try:
-        out = subprocess.run(["hyprctl", "-j", "monitors", "all"], capture_output=True, text=True, timeout=3).stdout
+        out = subprocess.run(["sekai-hyprctl", "-j", "monitors", "all"], capture_output=True, text=True, timeout=3).stdout
         mons = json.loads(out)
         from .store import Store
         s = Store()

@@ -769,6 +769,12 @@ def hypr_request(payload, timeout=1.5):
 def hypr_clients():
     """hyprctl -j clients 의 pid·class·title·주소. Hyprland 가 아니면 None"""
     raw = hypr_request("j/clients")
+    if raw is None and os.environ.get("WAYLAND_DISPLAY") and shutil.which("sekai-hyprctl"):
+        # labwc 등 — Hyprland 소켓이 없으면 셸 흉내층으로 (작업 관리자가 열려 있을 때만 돈다)
+        try:
+            raw = subprocess.run(["sekai-hyprctl", "-j", "clients"], capture_output=True, text=True, timeout=3).stdout
+        except (OSError, subprocess.SubprocessError):
+            raw = None
     if raw is None:
         return None
     try:

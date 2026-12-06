@@ -140,9 +140,9 @@
     <keybind key="W-C-Return"><action name="Execute" command="sekai-ctl narrator" /></keybind>
 
     <!-- 돋보기: labwc 내장 (sekai-ctl magnify 는 Hyprland 의 cursor:zoom_factor 를 쓴다) -->
-    <keybind key="W-equal"><action name="ZoomIn" /></keybind>
-    <keybind key="W-minus"><action name="ZoomOut" /></keybind>
-    <keybind key="W-Escape"><action name="ToggleMagnify" /></keybind>
+    <keybind key="W-equal"><action name="Execute" command="sekai-ctl magnify in" /></keybind>
+    <keybind key="W-minus"><action name="Execute" command="sekai-ctl magnify out" /></keybind>
+    <keybind key="W-Escape"><action name="Execute" command="sekai-ctl magnify off" /></keybind>
 
     <!-- 창 -->
     <keybind key="W-q"><action name="Close" /></keybind>

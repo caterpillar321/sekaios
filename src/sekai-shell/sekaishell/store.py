@@ -478,8 +478,11 @@ class Store:
             copy.deepcopy(DEFAULTS["keybinds"])
         self.save()
         try:
-            from sekaishell import keybinds
-            keybinds.apply_live(old, self.get("keybinds"))
+            from sekaishell import keybinds, labwcconf
+            if labwcconf.active():
+                labwcconf.reconfigure()        # labwc — 저장할 때 rc.xml 단축키를 다시 만들었다, 다시 읽게
+            else:
+                keybinds.apply_live(old, self.get("keybinds"))
         except Exception as e:
             dbg("단축키를 세션에 반영하지 못함 — 다시 로그인하면 반영된다", e)
         for cb in self._listeners:

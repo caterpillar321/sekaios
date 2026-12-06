@@ -164,7 +164,7 @@ def build(store):
     nl = Gtk.Label(label="다시 로그인하면 새 언어가 적용됩니다.", xalign=0)
     note.pack_start(nl, True, True, 0)
     relog = Gtk.Button(label="지금 로그아웃")
-    relog.connect("clicked", lambda *_: spawn(["hyprctl", "dispatch", "exit"]))
+    relog.connect("clicked", lambda *_: spawn(["sekai-hyprctl", "dispatch", "exit"]))
     note.pack_end(relog, False, False, 0)
 
     def on_lang(v):

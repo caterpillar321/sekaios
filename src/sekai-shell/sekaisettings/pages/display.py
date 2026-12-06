@@ -263,7 +263,7 @@ def build(store):
                 continue
             dx, dy = after[mid][0] - mons_before[mid][0], after[mid][1] - mons_before[mid][1]
             if dx or dy:
-                spawn(["hyprctl", "dispatch", "movewindowpixel", f"exact {int(x + dx)} {int(y + dy)},address:{addr}"])
+                spawn(["sekai-hyprctl", "dispatch", "movewindowpixel", f"exact {int(x + dx)} {int(y + dy)},address:{addr}"])
         return False
 
     def restore(snap):
@@ -570,7 +570,7 @@ def build(store):
         warn.pack_start(warn_lbl, True, True, 0)
         restart = Gtk.Button(label="지금 다시 시작")
         restart.set_valign(Gtk.Align.CENTER)
-        restart.connect("clicked", lambda *_: spawn(["hyprctl", "dispatch", "exit"]))
+        restart.connect("clicked", lambda *_: spawn(["sekai-hyprctl", "dispatch", "exit"]))
         warn.pack_end(restart, False, False, 0)
         warn.label = warn_lbl
         p.add_widget(warn)

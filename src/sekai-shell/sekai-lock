@@ -97,7 +97,7 @@ def ready_timeout():
     if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
         return READY_TIMEOUT
     try:
-        out = subprocess.run(["hyprctl", "-j", "monitors"], capture_output=True, text=True, timeout=1).stdout
+        out = subprocess.run(["sekai-hyprctl", "-j", "monitors"], capture_output=True, text=True, timeout=1).stdout
         if json.loads(out) == []:
             return 7.0
     except (OSError, ValueError, subprocess.SubprocessError):
