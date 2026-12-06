@@ -504,7 +504,8 @@ def build(store):
 
         res_combo = combo(res_items, s_res if s_res in rates else "preferred", on_res)
         rate_combo = Gtk.ComboBoxText()
-        rate_combo.connect("changed", lambda w: on_rate(w.get_active_id()))
+        # 기본 인자로 묶는다 — 반복문의 늦은 바인딩이면 마지막 모니터 것이 불렸다
+        rate_combo.connect("changed", lambda w, f=on_rate: f(w.get_active_id()))
         fill_rates(rate_combo, res_combo.get_active_id(), s_hz)
 
         mode_row = row(s, "해상도", f"지금: {cur_mode}",
@@ -618,7 +619,8 @@ def build(store):
             change(n, "scale", float(v))
 
         scale_combo = Gtk.ComboBoxText()
-        scale_combo.connect("changed", lambda w: on_scale(w.get_active_id()))
+        # 기본 인자로 묶는다 — 안 그러면 오멘 배율을 바꿔도 MSI(마지막에 만든 모니터)가 바뀌었다 (사용자 지적, 12-06)
+        scale_combo.connect("changed", lambda w, f=on_scale: f(w.get_active_id()))
         fill_scale(scale_combo, res_combo.get_active_id(), saved.get("scale", mon.get("scale", 1.0)))
         row(s, "배율", "글자와 UI 크기", control=scale_combo)
 
