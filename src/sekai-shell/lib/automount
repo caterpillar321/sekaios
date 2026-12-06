@@ -105,6 +105,25 @@ def _encrypted(volume):
                               (d.get_property("ID_FS_TYPE") or "") in ("crypto_LUKS", "BitLocker"))
 
 
+# 도우미가 뜬 시각 (CLOCK_MONOTONIC — udev 의 USEC_INITIALIZED 와 같은 시계)
+STARTED = time.monotonic()
+
+
+def _plugged_before_start(volume):
+    """도우미가 뜨기 전에 커널이 이미 인식한 장치인가 — 로그인 때 꽂혀 있던 것.
+    드라이브 목록을 대는 gvfs 감시 프로그램이 늦게 깨면(탐색기를 처음 열 때 등) 그때 이미 있던 드라이브가
+    전부 '새로 꽂힘'(volume-added)으로 와서 알림이 우르르 떴다 (DAS 여러 개, 2026-12-06). 장치가 인식된 시각으로 가린다"""
+    dev = volume.get_identifier(Gio.VOLUME_IDENTIFIER_KIND_UNIX_DEVICE)
+    if not dev or GUdev is None:
+        return False
+    try:
+        d = GUdev.Client.new([]).query_by_device_file(dev)
+        usec = int(d.get_property("USEC_INITIALIZED") or 0) if d is not None else 0
+    except Exception:
+        return False
+    return 0 < usec / 1e6 < STARTED
+
+
 def _eligible(volume):
     """자동으로 연결해도 되는 이동식 드라이브인가"""
     if os.path.exists("/run/sekai-installing"):
@@ -239,19 +258,22 @@ class Automount:
         self.vm.connect("volume-added", self._added)
 
     def _added(self, _vm, v):
+        quiet = _plugged_before_start(v)        # 로그인 때 이미 있던 드라이브 — 연결만, 알림 없이
         # 이미 연결돼 있으면 알림만 (다른 프로그램이 먼저 연결했을 때)
         m = v.get_mount()
         if m is not None:
             drive = v.get_drive()
-            if drive is not None and (drive.is_removable() or drive.is_media_removable()) and v.should_automount():
+            if drive is not None and (drive.is_removable() or drive.is_media_removable()) and v.should_automount() \
+                    and not quiet:
                 self._announce(v, m)
             return
         if not _eligible(v):
             return
         if _encrypted(v):
-            self._announce_locked(v)
+            if not quiet:
+                self._announce_locked(v)
             return
-        self.mount(v, announce=True)
+        self.mount(v, announce=not quiet)
 
     def mount(self, v, announce):
         key = v.get_identifier(Gio.VOLUME_IDENTIFIER_KIND_UNIX_DEVICE) or v.get_uuid() or v.get_name()

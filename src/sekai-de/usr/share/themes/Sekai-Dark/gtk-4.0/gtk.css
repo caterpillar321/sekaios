@@ -12,7 +12,7 @@
 }
 
 .background.csd {
-  border-radius: 3px;
+  border-radius: 8px;  /* SekaiOS: 창 모서리 8 — WorldLink 의 rounding 8 과 같게 (labwc 는 앱이 그리는 창을 깎지 못한다) */
 }
 
 .background.maximized, .background.tiled, .background.fullscreen, .background.solid-csd {
@@ -4771,7 +4771,7 @@ window {
 }
 
 window.csd {
-  border-radius: 3px;
+  border-radius: 8px;  /* SekaiOS: 창 모서리 8 — WorldLink 의 rounding 8 과 같게 (labwc 는 앱이 그리는 창을 깎지 못한다) */
   margin: 0;
   outline: none;
   transition: none;

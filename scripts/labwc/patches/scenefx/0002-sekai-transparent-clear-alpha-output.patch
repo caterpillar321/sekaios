@@ -1,0 +1,27 @@
+diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
+index 06d8b83..5db636f 100644
+--- a/types/scene/wlr_scene.c
++++ b/types/scene/wlr_scene.c
+@@ -1,4 +1,5 @@
+ #include <assert.h>
++#include <drm_fourcc.h>
+ #include <pixman.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -3435,10 +3436,15 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
+ 		}
+ 	}
+ 
++	// SekaiOS: 알파가 있는 출력(화면 밖 그리기 — labwc 가 닫히는 창을 한 장으로 그릴 때)은 빈 곳을 투명으로.
++	//   실제 모니터는 알파 없는 형식이라 그대로 검정
++	uint32_t sekai_fmt = scene_output->output->render_format;
++	bool sekai_clear = sekai_fmt == DRM_FORMAT_ARGB8888 || sekai_fmt == DRM_FORMAT_ABGR8888;
+ 	wlr_render_pass_add_rect(render_pass, &(struct wlr_render_rect_options){
+ 		.box = { .width = buffer->width, .height = buffer->height },
+-		.color = { .r = 0, .g = 0, .b = 0, .a = 1 },
++		.color = { .r = 0, .g = 0, .b = 0, .a = sekai_clear ? 0 : 1 },
+ 		.clip = &background,
++		.blend_mode = sekai_clear ? WLR_RENDER_BLEND_MODE_NONE : WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
+ 	});
+ 	pixman_region32_fini(&background);
+ 
