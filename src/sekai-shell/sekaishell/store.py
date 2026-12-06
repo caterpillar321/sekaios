@@ -351,7 +351,10 @@ def apply_cursor(theme_name, size):
 
 def _apply_wm_mode(mode):
     """모드가 바뀌었을 때 창 관리자 쪽 — keyword·GTK 설정으로는 바뀌지 않는 것들 (set_mode·되돌리기 공용)"""
-    if os.environ.get("WAYLAND_DISPLAY"):
+    from sekaishell import labwcconf
+    if labwcconf.active():
+        labwcconf.reconfigure()             # labwc — 저장할 때 다시 만든 모드 테마를 읽는다
+    elif os.environ.get("WAYLAND_DISPLAY"):
         # 제목줄 버튼 색은 설정을 다시 읽어야 바뀐다 (hyprbars 가 다시 읽을 때 버튼을 새로 만든다)
         run(["hyprctl", "reload"])
     else:

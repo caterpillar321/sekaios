@@ -19,6 +19,8 @@ from . import dbg
 from .sysutil import atomic_write
 
 SYS_DIR = "/usr/share/sekai/labwc"
+SYS_THEME = "/usr/share/themes/Sekai/labwc"     # 단추 모양·크기의 원본 (어두운 모드 색)
+THEME_NAME = "Sekai-Session"                     # 만든 테마 — ~/.local/share/themes/<이것>/labwc
 
 
 def user_dir():
@@ -63,8 +65,8 @@ def _set(parent, path, value, attrs=None):
     el.text = str(value)
 
 
-def build_rc(store, src):
-    """시스템 rc.xml 글 → 사용자 값을 얹은 글 (주석은 그대로)"""
+def build_rc(store, src, theme_ok=False):
+    """시스템 rc.xml 글 → 사용자 값을 얹은 글 (주석은 그대로). theme_ok: 모드 테마(build_theme)를 만들었다"""
     root = ET.fromstring(src, parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True)))
     i, a = store.get("input"), store.get("appearance")
     kb = _child(root, "keyboard")
@@ -101,6 +103,13 @@ def build_rc(store, src):
     except Exception as e:
         dbg("[labwcconf] 데스크톱", e)
     th = _child(root, "theme")
+    if theme_ok:
+        _set(th, "name", THEME_NAME)
+    try:
+        from . import theme
+        _set(th, "icon", theme.icon_theme(theme.mode_of(a)))
+    except Exception as e:
+        dbg("[labwcconf] 아이콘 테마", e)
     _set(th, "cornerRadius", int(a.get("rounding", 8)))
     _set(th, "dropShadows", _yes(a.get("shadow", True)))
     return '<?xml version="1.0"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
@@ -131,17 +140,87 @@ def build_environment(store, src):
     return "\n".join(out) + "\n"
 
 
+# 시스템 테마(어두운 모드)에 박힌 색 → 모드·강조색에 맞는 색. 키 이름은 labwc themerc
+def theme_colors(store):
+    from . import theme
+    a = store.get("appearance")
+    mode = theme.mode_of(a)
+    p = theme.PALETTES[mode]
+    tb, fg, bg = p["titlebar_bg"], p["fg"], p["bg"]
+    acc = theme.CONTRAST_ACCENT if mode == "contrast" else (a.get("accent") or "#39c5bb")
+    mix = theme._mix
+    c = {
+        "window.active.title.bg.color": tb,
+        "window.inactive.title.bg.color": mix(tb, bg, 0.3),
+        "window.active.label.text.color": mix(fg, tb, 0.06),
+        "window.inactive.label.text.color": mix(fg, tb, 0.45),
+        "window.active.button.unpressed.image.color": mix(fg, tb, 0.06),
+        "window.inactive.button.unpressed.image.color": mix(fg, tb, 0.45),
+        "window.button.hover.bg.color": fg + ("33" if mode == "contrast" else "1a" if mode == "dark" else "14"),
+        "window.active.border.color": mix(tb, fg, 0.15),
+        "window.inactive.border.color": mix(tb, fg, 0.07),
+        "window.active.shadow.color": "#00000066" if mode != "light" else "#00000040",
+        "window.inactive.shadow.color": "#00000040" if mode != "light" else "#00000026",
+        "menu.items.bg.color": tb,
+        "menu.items.text.color": mix(fg, tb, 0.06),
+        "menu.items.active.bg.color": acc + "33",
+        "menu.items.active.text.color": fg,
+        "menu.separator.color": mix(tb, fg, 0.07),
+        "menu.border.color": mix(tb, fg, 0.07),
+        "osd.bg.color": tb,
+        "osd.border.color": mix(tb, fg, 0.07),
+        "osd.label.text.color": mix(fg, tb, 0.06),
+        "osd.window-switcher.style-classic.item.active.bg.color": acc + "33",
+        "osd.window-switcher.style-classic.item.active.border.color": acc,
+        "snapping.overlay.region.bg.color": acc + "33",
+        "snapping.overlay.region.border.color": acc,
+        "snapping.overlay.edge.bg.color": acc + "33",
+        "snapping.overlay.edge.border.color": acc,
+    }
+    if mode == "contrast":
+        c["window.active.border.color"], c["window.inactive.border.color"] = "#ffff00", "#ffffff"
+    return mode, c
+
+
+def build_theme(store, src_dir=SYS_THEME):
+    """시스템 테마를 바탕으로 모드·강조색 테마를 ~/.local/share/themes/Sekai-Session/labwc 에 — 만들었으면 True"""
+    if not os.path.isfile(os.path.join(src_dir, "themerc")):
+        return False
+    mode, c = theme_colors(store)
+    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    d = os.path.join(base, "themes", THEME_NAME, "labwc")
+    os.makedirs(d, exist_ok=True)
+    out = []
+    with open(os.path.join(src_dir, "themerc"), encoding="utf-8") as f:
+        for line in f:
+            k = line.split(":", 1)[0].strip()
+            out.append(f"{k}: {c[k]}\n" if k in c and not line.lstrip().startswith("#") else line)
+    atomic_write(os.path.join(d, "themerc"), "".join(out))
+    # 단추 그림 — 모양은 시스템 것 그대로, 글자색·마우스 올림 바탕만 바꾼다 (닫기 올림의 빨강·흰색은 그대로)
+    glyph = {"#e6e6ea": c["window.active.button.unpressed.image.color"],
+             "#8e8e95": c["window.inactive.button.unpressed.image.color"],
+             "#ffffff1a": c["window.button.hover.bg.color"]}
+    for name in os.listdir(src_dir):
+        if not name.endswith(".svg"):
+            continue
+        with open(os.path.join(src_dir, name), encoding="utf-8") as f:
+            svg = f.read()
+        if not name.startswith("close_hover"):
+            for old, new in glyph.items():
+                svg = svg.replace(f'"{old}"', f'"{new}"')
+        atomic_write(os.path.join(d, name), svg)
+    return True
+
+
 def build_themerc_override(store):
     from .store import border_colors
     a = store.get("appearance")
     lines = ["# SekaiOS 설정 앱이 만든다 (sekaishell/labwcconf.py) — 고쳐도 다시 쓰인다",
              # WorldLink 의 2px 반투명 회색 선이 labwc 의 1px 불투명 선과 같아 보인다 — 한 칸 줄여 옮긴다
              f"border.width: {max(0, int(a.get('border_size', 2)) - 1)}"]
-    # 색은 강조색 테두리·고대비일 때만 덮는다 — 평소 회색은 WorldLink 의 반투명 회색이 어두운 바탕에서 보이는 색으로
-    #   테마(themerc)가 이미 맞춰 두었다 (반투명을 불투명으로 옮기면 #808080 이 되어 너무 밝다)
-    if a.get("mode") == "contrast":
-        lines += ["window.active.border.color: #ffff00", "window.inactive.border.color: #ffffff"]
-    elif a.get("accent_border"):
+    # 테두리 색은 만든 테마(build_theme)가 모드에 맞춰 — 여기선 강조색 테두리만 (WorldLink 의 반투명 회색을
+    #   불투명으로 옮기면 #808080 이 되어 너무 밝아, 회색은 모드 색에서 섞어 만든다)
+    if a.get("accent_border") and a.get("mode") != "contrast":
         try:
             h = _hex(border_colors(a)[0])
             if h:
@@ -157,6 +236,11 @@ def generate(store, sys_dir=SYS_DIR):
         return False
     d = user_dir()
     os.makedirs(d, exist_ok=True)
+    try:
+        theme_ok = build_theme(store)
+    except Exception as e:
+        dbg("[labwcconf] 테마를 만들지 못해 시스템 테마(Sekai)를 그대로", e)
+        theme_ok = False
     for name in os.listdir(sys_dir):
         if name in ("rc.xml", "environment"):
             continue
@@ -165,7 +249,7 @@ def generate(store, sys_dir=SYS_DIR):
             shutil.copyfile(p, os.path.join(d, name))
     try:
         with open(os.path.join(sys_dir, "rc.xml"), encoding="utf-8") as f:
-            atomic_write(os.path.join(d, "rc.xml"), build_rc(store, f.read()))
+            atomic_write(os.path.join(d, "rc.xml"), build_rc(store, f.read(), theme_ok))
     except (OSError, ET.ParseError) as e:
         dbg("[labwcconf] rc.xml 을 만들지 못해 시스템 것을 그대로", e)
         shutil.copyfile(os.path.join(sys_dir, "rc.xml"), os.path.join(d, "rc.xml"))
