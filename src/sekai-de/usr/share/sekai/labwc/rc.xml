@@ -132,7 +132,8 @@
     <keybind key="W-l" allowWhenLocked="no"><action name="Execute" command="/usr/libexec/sekai/lock-now" /></keybind>
     <keybind key="W-S-m"><action name="Exit" /></keybind>
     <keybind key="W-e"><action name="Execute" command="/usr/lib/sekai/with-env sekai-files" /></keybind>
-    <keybind key="W-Return"><action name="Execute" command="sekai-terminal" /></keybind>
+    <keybind key="W-r"><action name="Execute" command="/usr/lib/sekai/with-env fuzzel" /></keybind>
+    <keybind key="W-Return"><action name="Execute" command="/usr/lib/sekai/with-env sekai-terminal" /></keybind>
     <keybind key="W-s"><action name="Execute" command="sekai-ctl search" /></keybind>
     <keybind key="W-C-c"><action name="Execute" command="sekai-ctl colorfilter" /></keybind>
     <keybind key="W-C-o"><action name="Execute" command="sekai-ctl osk" /></keybind>
@@ -163,14 +164,18 @@
     <!-- 데스크톱 -->
     <keybind key="W-C-Left"><action name="Execute" command="sekai-ctl desktop prev" /></keybind>
     <keybind key="W-C-Right"><action name="Execute" command="sekai-ctl desktop next" /></keybind>
+    <keybind key="W-C-d"><action name="Execute" command="sekai-ctl desktop new" /></keybind>
+    <keybind key="W-C-F4"><action name="Execute" command="sekai-ctl desktop close" /></keybind>
     <keybind key="W-1"><action name="Execute" command="sekai-ctl desktop go 1" /></keybind>
     <keybind key="W-2"><action name="Execute" command="sekai-ctl desktop go 2" /></keybind>
     <keybind key="W-3"><action name="Execute" command="sekai-ctl desktop go 3" /></keybind>
     <keybind key="W-4"><action name="Execute" command="sekai-ctl desktop go 4" /></keybind>
+    <keybind key="W-5"><action name="Execute" command="sekai-ctl desktop go 5" /></keybind>
     <keybind key="W-S-1"><action name="Execute" command="sekai-ctl desktop move 1" /></keybind>
     <keybind key="W-S-2"><action name="Execute" command="sekai-ctl desktop move 2" /></keybind>
     <keybind key="W-S-3"><action name="Execute" command="sekai-ctl desktop move 3" /></keybind>
     <keybind key="W-S-4"><action name="Execute" command="sekai-ctl desktop move 4" /></keybind>
+    <keybind key="W-S-5"><action name="Execute" command="sekai-ctl desktop move 5" /></keybind>
 
     <!-- 화면 찍기 -->
     <keybind key="Print"><action name="Execute" command="sekai-screenshot" /></keybind>
@@ -189,6 +194,16 @@
     <keybind key="XF86AudioPlay" allowWhenLocked="yes"><action name="Execute" command="playerctl play-pause" /></keybind>
     <keybind key="XF86AudioNext" allowWhenLocked="yes"><action name="Execute" command="playerctl next" /></keybind>
     <keybind key="XF86AudioPrev" allowWhenLocked="yes"><action name="Execute" command="playerctl previous" /></keybind>
+    <!-- 노트북 Fn 키 (WorldLink 와 같게) — 잠금 화면에서도 -->
+    <keybind key="XF86TouchpadToggle" allowWhenLocked="yes"><action name="Execute" command="sekai-ctl touchpad toggle" /></keybind>
+    <keybind key="XF86TouchpadOn" allowWhenLocked="yes"><action name="Execute" command="sekai-ctl touchpad on" /></keybind>
+    <keybind key="XF86TouchpadOff" allowWhenLocked="yes"><action name="Execute" command="sekai-ctl touchpad off" /></keybind>
+    <keybind key="XF86KbdBrightnessUp" allowWhenLocked="yes"><action name="Execute" command="sekai-ctl kbdlight up" /></keybind>
+    <keybind key="XF86KbdBrightnessDown" allowWhenLocked="yes"><action name="Execute" command="sekai-ctl kbdlight down" /></keybind>
+    <keybind key="XF86KbdLightOnOff" allowWhenLocked="yes"><action name="Execute" command="sekai-ctl kbdlight toggle" /></keybind>
+    <keybind key="XF86RFKill" allowWhenLocked="yes"><action name="Execute" command="sekai-ctl airplane" /></keybind>
+    <keybind key="XF86AudioPause" allowWhenLocked="yes"><action name="Execute" command="playerctl play-pause" /></keybind>
+    <keybind key="XF86AudioStop" allowWhenLocked="yes"><action name="Execute" command="playerctl stop" /></keybind>
     <keybind key="XF86Calculator"><action name="Execute" command="sekai-calc" /></keybind>
     <keybind key="XF86PowerOff" allowWhenLocked="yes"><action name="Execute" command="sekai-ctl power button" /></keybind>
   </keyboard>
@@ -205,6 +220,11 @@
     <context name="Frame">
       <mousebind button="W-Left" action="Drag"><action name="Move" /></mousebind>
       <mousebind button="W-Right" action="Drag"><action name="Resize" /></mousebind>
+    </context>
+    <!-- Win + 휠 = 데스크톱 넘기기 (WorldLink 와 같게 — 아래로 굴리면 다음 데스크톱) -->
+    <context name="All">
+      <mousebind direction="W-Up" action="Scroll"><action name="Execute" command="sekai-ctl desktop prev" /></mousebind>
+      <mousebind direction="W-Down" action="Scroll"><action name="Execute" command="sekai-ctl desktop next" /></mousebind>
     </context>
   </mouse>
 

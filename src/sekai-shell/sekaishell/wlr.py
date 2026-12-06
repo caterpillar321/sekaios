@@ -114,6 +114,7 @@ class WlrHypr:
         self.outs, self._outs_pending = [], []   # 우리 규약이 알린 출력 (이름·상자·쓸 수 있는 상자)
         self.sekai_ver = 0
         self._layers = None                      # query_layers 답을 모으는 중이면 목록
+        self._cursor = None                      # query_cursor 답
         self.ws = []               # [{"h", "name", "active", "id"}] — 합성기가 알린 순서 (= labwc 의 데스크톱 순서)
         self.drag_win = None
         self.d = Display()
@@ -129,8 +130,8 @@ class WlrHypr:
         if "wl_seat" in found:
             self.seat = reg.bind(found["wl_seat"][0], WlSeat, min(found["wl_seat"][1], 7))
         if "sekai_shell_v1" in found:
-            # 2판: 창의 pid · 3판: 터치패드 제스처 · 4판: 셸 화면 목록 (옛 labwc 는 그 아래 — 아는 만큼만 묶는다)
-            self.sekai_ver = min(found["sekai_shell_v1"][1], 4)
+            # 2판: 창의 pid · 3판: 터치패드 제스처 · 4판: 셸 화면 목록 · 5판: 커서 자리 (옛 labwc 는 그 아래 — 아는 만큼만)
+            self.sekai_ver = min(found["sekai_shell_v1"][1], 5)
             self.sekai = reg.bind(found["sekai_shell_v1"][0], SekaiMgr, self.sekai_ver)
             self.sekai.dispatcher["window"] = self._s_new
             self.sekai.dispatcher["drag_begin"] = self._s_drag_begin
@@ -142,6 +143,7 @@ class WlrHypr:
             self.sekai.dispatcher["outputs_done"] = self._s_outputs_done
             self.sekai.dispatcher["layer"] = lambda _m, *l: self._layers is not None and self._layers.append(l)
             self.sekai.dispatcher["layers_done"] = lambda _m: setattr(self, "_layers_done", True)
+            self.sekai.dispatcher["cursor"] = lambda _m, x, y: setattr(self, "_cursor", (x, y))
             # 세 손가락 이상 쓸기 — WorldLink 의 sekaigesture 와 같은 꼴로 (패널의 on_gesture 가 받는다)
             self.sekai.dispatcher["gesture"] = lambda _m, kind, fingers, direction: self._emit(
                 "sekaigesture", f"{kind},{fingers},{direction}")
@@ -420,9 +422,37 @@ class WlrHypr:
             return res
         if what == "layers":
             return self._query_layers()
+        if what == "cursorpos":
+            return self._query_cursor()
         if what.startswith("getoption"):
-            return {"int": 0, "custom": "0"}
+            return self._getoption(what.partition(" ")[2].strip())
         return []
+
+    @staticmethod
+    def _getoption(name):
+        """hyprctl getoption 흉내 — labwc 가 읽는 설정(만든 rc.xml)에서 아는 것만, 나머지는 0"""
+        if name == "animations:enabled":
+            try:
+                from . import labwcconf
+                import xml.etree.ElementTree as ET
+                el = ET.parse(os.path.join(labwcconf.user_dir(), "rc.xml")).getroot().find("core/sekaiAnimations")
+                on = el is None or (el.text or "").strip().lower() not in ("no", "false", "0")
+                return {"int": 1 if on else 0, "custom": "1" if on else "0", "set": True}
+            except Exception:
+                return {"int": 1, "custom": "1", "set": False}
+        return {"int": 0, "custom": "0"}
+
+    def _query_cursor(self):
+        """hyprctl -j cursorpos 와 같은 모양 {"x", "y"} (5판 labwc) — 모르면 빈 사전"""
+        if self.sekai is None or self.sekai_ver < 5:
+            return {}
+        self._cursor = None
+        self.sekai.query_cursor()
+        for _ in range(3):
+            self.d.roundtrip()
+            if self._cursor is not None:
+                break
+        return {"x": self._cursor[0], "y": self._cursor[1]} if self._cursor else {}
 
     def _query_layers(self):
         """hyprctl -j layers 와 같은 모양 — {출력: {"levels": {"0".."3": [{namespace, pid, x, y, w, h}]}}} (4판 labwc)"""

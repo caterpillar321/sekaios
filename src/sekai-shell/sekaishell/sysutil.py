@@ -4,6 +4,7 @@
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import tempfile
 
@@ -139,3 +140,29 @@ def atomic_write(path, text):
         except OSError:
             pass
         raise
+
+
+# ── 화면 전원 (DPMS) — 합성기에 맞춰 ───────────────────────────────────
+#   Hyprland(WorldLink)는 hyprctl dispatch dpms, 그 밖(labwc)은 표준 wlr-output-power-management 를 쓰는 wlopm.
+#   (labwc 는 SekaiOS 패치로 입력이 오면 꺼 둔 화면을 켠다 — Hyprland 의 mouse_move_enables_dpms 처럼)
+def dpms_cmd(on):
+    """셸 명령 한 줄 (swayidle 의 timeout/resume 에 넣는다)"""
+    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or not shutil.which("wlopm"):
+        return f"hyprctl dispatch dpms {'on' if on else 'off'}"
+    return f"wlopm --{'on' if on else 'off'} '*'"
+
+
+def dpms(on):
+    subprocess.run(["sh", "-c", dpms_cmd(on)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+
+
+def screens_on():
+    """모든 화면이 켜져 있나 (모르면 True)"""
+    try:
+        if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or not shutil.which("wlopm"):
+            out = subprocess.run(["hyprctl", "-j", "monitors"], capture_output=True, text=True, timeout=3).stdout
+            return all(m.get("dpmsStatus", True) for m in json.loads(out))
+        out = subprocess.run(["wlopm"], capture_output=True, text=True, timeout=3).stdout
+        return all(not ln.split()[-1:] == ["off"] for ln in out.splitlines() if ln.strip())
+    except Exception:
+        return True

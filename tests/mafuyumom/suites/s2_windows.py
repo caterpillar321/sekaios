@@ -185,7 +185,12 @@ def resize(t):
     x, y = c["at"]
     w, h = c["size"]
     tx, ty = px(1500), px(950)
-    t.drag(x + w - 1, y + h - 1, tx, ty, steps=8)
+    gx, gy = x + w - 1, y + h - 1
+    if c.get("sekaiFrame"):
+        # labwc — 윈도우 11 처럼 크기 조절 자리는 창 바깥(보이지 않는 테두리). 내용의 마지막 픽셀은 앱이 받는다
+        fx, fy, fw, fh = c["sekaiFrame"]
+        gx, gy = fx + fw + 2, fy + fh + 2
+    t.drag(gx, gy, tx + (gx - (x + w - 1)), ty + (gy - (y + h - 1)), steps=8)
     time.sleep(0.8)
     c = main_win(t)
     dx = c["at"][0] + c["size"][0] - 1 - tx

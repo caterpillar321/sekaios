@@ -3,8 +3,8 @@
 Hyprland 의 ~/.config/hypr/sekai.conf 와 같은 자리. 사용자 폴더는 손으로 고치는 곳이 아니라 만들어지는 결과물이다 —
 세션 시작 때(sekai-session: python3 -m sekaishell.labwcconf)와 설정을 저장할 때마다 다시 만들어, 시스템 rc.xml 이
 업데이트되면 다음 로그인에 그대로 따라온다. 설정을 바꾸면 labwc 에 다시 읽게 한다(SIGHUP).
-    rc.xml            키보드 반복 · 마우스/터치패드(libinput) · 초점 · 둥근 모서리 · 그림자
-    environment       키보드 배치(XKB_DEFAULT_*) · 커서 테마/크기 · 애니메이션 끄기(SEKAI_ANIM, 다음 로그인)
+    rc.xml            키보드 반복 · 마우스/터치패드(libinput) · 초점 · 둥근 모서리 · 그림자 · 애니메이션
+    environment       키보드 배치(XKB_DEFAULT_*) · 커서 테마/크기
     themerc-override  창 테두리 두께·색
     그 밖 파일        시스템 것 그대로 (autostart 등)
 """
@@ -84,7 +84,10 @@ def build_rc(store, src, theme_ok=False):
     _set(li, "device/tap", _yes(i.get("tp_tap", True)), {"category": "touchpad"})
     _set(li, "device/naturalScroll", _yes(i.get("tp_natural_scroll", True)), {"category": "touchpad"})
     _set(li, "device/disableWhileTyping", _yes(i.get("tp_dwt", True)), {"category": "touchpad"})
+    # 터치패드 끄기 (Fn 키·설정) — 끄면 터치패드는 커서를 움직이지 않는다
+    _set(li, "device/sendEventsMode", "yes" if i.get("tp_enabled", True) else "no", {"category": "touchpad"})
     _set(root, "focus/followMouse", _yes(int(i.get("follow_mouse", 2)) == 1))
+    _set(root, "core/sekaiAnimations", _yes(a.get("animations", True)))      # 애니메이션 효과 — 다시 읽으면 바로
     # 데스크톱 개수·이름 — 설정 › 멀티태스킹 · Win+Ctrl+D/F4 · 작업 보기 (sekaishell/desktops.py 가 저장)
     try:
         from . import desktops
@@ -137,8 +140,6 @@ def build_environment(store, src):
         "XCURSOR_SIZE": str(int(a.get("cursor_size", 24))),
         "XCURSOR_THEME": CURSOR_THEMES.get(x.get("cursor_color"), "Sekai-Cursor-White"),
     }
-    if not a.get("animations", True):
-        over["SEKAI_ANIM"] = "0"
     out, seen = [], set()
     for line in src.splitlines():
         k = line.split("=", 1)[0].strip()

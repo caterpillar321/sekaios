@@ -16,7 +16,7 @@ SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 P="$(cd "$SELF/../.." && pwd)"
 PKGDIR="$P/packages"
 BUILDER="${BUILDER:-sekai-main}"
-META_VER="0.1.0-sekai1"
+META_VER="0.1.1-sekai1"
 BPO="libwayland-client0 libwayland-server0 libwayland-cursor0 libwayland-egl1 libxkbcommon0 libxkbcommon-x11-0 libxkbregistry0 libxml2-16"
 
 say() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
@@ -48,7 +48,7 @@ Architecture: all
 Maintainer: SekaiOS <sekai@localhost>
 Section: x11
 Priority: optional
-Depends: labwc (>= $LABWC_VER), wlr-randr, python3-pywayland, python3-cffi-backend, sekai-winshot (>= 0.2.0), sekai-de (>= 0.2.0+20261206.0930)
+Depends: labwc (>= $LABWC_VER), wlr-randr, wlopm, python3-pywayland, python3-cffi-backend, sekai-winshot (>= 0.2.0), sekai-de (>= 0.2.0+20261206.0930)
 Description: SekaiOS labwc session (new compositor, opt-in)
  Pulls in the labwc compositor with SekaiOS patches (SceneFX effects,
  animations, the sekai-shell protocol) and the tools the SekaiOS shell

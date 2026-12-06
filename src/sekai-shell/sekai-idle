@@ -28,8 +28,10 @@ BATTERY_DEFAULTS = {"screen_off": 300, "lock": 600, "suspend": 900}     # 윈도
 #   before-sleep 에서 잠금이 실패해도 그대로 절전에 들어가 잠기지 않은 채 깨어났다.
 #   (lock-now 는 잠금이 실제로 걸린 뒤 돌아온다)
 LOCK = "/usr/libexec/sekai/lock-now"
-DPMS_OFF = "hyprctl dispatch dpms off"
-DPMS_ON = "hyprctl dispatch dpms on"
+# 화면 끄기·켜기 — 합성기에 맞춰 (Hyprland 는 hyprctl, labwc 는 wlopm — sekaishell.sysutil.dpms_cmd)
+from sekaishell.sysutil import dpms_cmd  # noqa: E402
+DPMS_OFF = dpms_cmd(False)
+DPMS_ON = dpms_cmd(True)
 
 child = None
 reload_wanted = False

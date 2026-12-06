@@ -139,6 +139,9 @@ def use_backend(hypr):
 def _ctl_backend(args, js):
     if args and args[0] == "dispatch":
         return _backend.dispatch(" ".join(str(a) for a in args[1:])) or ""
+    if args and args[0] == "cursorpos" and not js:
+        p = _backend.query("cursorpos") or {}
+        return f"{p['x']}, {p['y']}" if "x" in p else ""          # hyprctl cursorpos 와 같은 글
     if js and args:
         return _backend.query(str(args[0]))
     return None if js else ""

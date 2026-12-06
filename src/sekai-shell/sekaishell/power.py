@@ -385,22 +385,20 @@ class PowerKeys:
     #   꺼 둔 동안 1초마다 보고, 입력으로 켜진 때를 적어 둔다.
     @staticmethod
     def _screens_on():
-        try:
-            out = subprocess.run(["hyprctl", "-j", "monitors"], capture_output=True, text=True, timeout=3).stdout
-            return all(m.get("dpmsStatus", True) for m in json.loads(out))
-        except Exception:
-            return True
+        from .sysutil import screens_on
+        return screens_on()
 
     def toggle_display(self):
-        if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):     # 기본 화면 모드(X11) — X 가 입력으로 알아서 켠다
+        from .sysutil import dpms
+        if not os.environ.get("WAYLAND_DISPLAY"):                 # 기본 화면 모드(X11) — X 가 입력으로 알아서 켠다
             subprocess.Popen(["xset", "dpms", "force", "off"])
             return
         if self.display_off or time.monotonic() - self.woke < 1.0:
             self.display_off = False                     # 이 누름이 깨웠다(또는 아직 꺼져 있다) — 켜 두기만
-            subprocess.Popen(["hyprctl", "dispatch", "dpms", "on"], stdout=subprocess.DEVNULL)
+            dpms(True)
             return
         self.display_off = True
-        subprocess.run(["hyprctl", "dispatch", "dpms", "off"], stdout=subprocess.DEVNULL, timeout=3)
+        dpms(False)
 
         def watch():
             if not self.display_off:

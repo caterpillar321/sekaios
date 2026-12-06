@@ -51,6 +51,13 @@ def _blocks(names, enabled):
 
 def apply(enabled):
     """지금 세션에 바로 — 끈 터치패드는 커서를 움직이지 않는다"""
+    from . import labwcconf
+    if labwcconf.active():
+        # labwc — 설정(input.tp_enabled, 이미 저장됨)으로 rc.xml 의 터치패드 sendEventsMode 를 다시 만들고 읽게
+        from .store import Store
+        Store().write_labwc_config()
+        labwcconf.reconfigure()
+        return
     names = touchpads()
     if not names:
         return

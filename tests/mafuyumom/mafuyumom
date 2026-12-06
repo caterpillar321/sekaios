@@ -36,7 +36,7 @@ def load_suites():
 def cmd_run(a):
     load_suites()
     sel = [t for t in runner.TESTS
-           if (not a.suite or t["suite"] in a.suite) and (not a.k or a.k in t["id"] or a.k in t["name"])
+           if (not a.suite or t["suite"] in a.suite) and (not a.k or any(k in t["id"] or k in t["name"] for k in a.k.split("|")))
            and (a.slow or a.k or not t["slow"])            # 느린 시험(재부팅 등)은 --slow 나 -k 로 골랐을 때만
            and (not getattr(a, "quick", False) or t["quick"])]
     if not sel:
@@ -92,7 +92,7 @@ def main():
     sp.add_parser("stop")
     r = sp.add_parser("run")
     r.add_argument("-s", "--suite", action="append")
-    r.add_argument("-k")
+    r.add_argument("-k", help="이름에 든 글자 — | 로 여럿 (예: -k 'snap|resize')")
     r.add_argument("--install-latest", action="store_true")
     r.add_argument("--keep", action="store_true")
     r.add_argument("--slow", action="store_true")

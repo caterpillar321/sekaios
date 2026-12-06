@@ -1,0 +1,314 @@
+diff --git a/include/config/rcxml.h b/include/config/rcxml.h
+index b207ccd..cff60bf 100644
+--- a/include/config/rcxml.h
++++ b/include/config/rcxml.h
+@@ -91,6 +91,7 @@ struct rcxml {
+ 	enum render_bit_depth target_render_depth;
+ 	bool auto_enable_outputs;
+ 	bool reuse_output_mode;
++	bool sekai_animations;   /* SekaiOS: <core><sekaiAnimations> — 설정 › 애니메이션 효과 (다시 읽으면 바로) */
+ 	uint32_t allowed_interfaces;
+ 	bool xwayland_persistence;
+ 	bool primary_selection;
+diff --git a/include/labwc.h b/include/labwc.h
+index e123057..e54bfc6 100644
+--- a/include/labwc.h
++++ b/include/labwc.h
+@@ -443,6 +443,8 @@ void interactive_begin(struct view *view, enum input_mode mode,
+ 	enum lab_edge edges);
+ void interactive_finish(struct view *view);
+ void interactive_cancel(struct view *view);
++/* SekaiOS: 끄는 중 Esc — 끌기 전 상태로 되돌리고 끝낸다 */
++void interactive_escape(struct view *view);
+ 
+ /**
+  * Returns the edge to snap a window to.
+diff --git a/include/output.h b/include/output.h
+index c17defa..ffe7180 100644
+--- a/include/output.h
++++ b/include/output.h
+@@ -8,6 +8,7 @@
+ #define LAB_NR_LAYERS (4)
+ 
+ struct output {
++	bool sekai_powered_off;   /* SekaiOS: 출력 전원 규약으로 꺼 둠 — 입력이 오면 켠다 */
+ 	struct wl_list link; /* server.outputs */
+ 	struct wlr_output *wlr_output;
+ 	struct wlr_output_state pending;
+@@ -84,4 +85,7 @@ void output_state_setup_hdr(struct output *output, bool silent);
+ void output_set_has_fullscreen_view(struct output *output,
+ 	bool has_fullscreen_view);
+ 
++/* SekaiOS: 입력이 오면 꺼 둔 화면을 켠다 (idle_manager_notify_activity 에서) */
++void sekai_output_wake(void);
++
+ #endif // LABWC_OUTPUT_H
+diff --git a/protocols/sekai-shell-unstable-v1.xml b/protocols/sekai-shell-unstable-v1.xml
+index deadb20..5d3f249 100644
+--- a/protocols/sekai-shell-unstable-v1.xml
++++ b/protocols/sekai-shell-unstable-v1.xml
+@@ -38,7 +38,7 @@
+     pixels. Desktops (workspaces) are numbered from 1.
+   </description>
+ 
+-  <interface name="sekai_shell_v1" version="4">
++  <interface name="sekai_shell_v1" version="5">
+     <description summary="shell integration manager">
+       On bind, a window event is sent for every mapped window, followed by
+       the window's initial state and a done event on each window.
+@@ -150,6 +150,19 @@
+       <description summary="all layer events for this query have been sent"/>
+     </event>
+ 
++    <request name="query_cursor" since="5">
++      <description summary="ask where the pointer is">
++        The compositor answers with one cursor event (layout coordinates). Shells use it for hover
++        logic (taskbar previews) and placing things under the pointer.
++      </description>
++    </request>
++
++    <event name="cursor" since="5">
++      <description summary="pointer position (answer to query_cursor)"/>
++      <arg name="x" type="int"/>
++      <arg name="y" type="int"/>
++    </event>
++
+     <request name="set_magnifier">
+       <description summary="screen magnifier (accessibility)">
+         enabled 0 turns the magnifier off. scale is the zoom factor
+@@ -160,7 +173,7 @@
+     </request>
+   </interface>
+ 
+-  <interface name="sekai_window_v1" version="4">
++  <interface name="sekai_window_v1" version="5">
+     <description summary="a window, as seen by the shell">
+       State events are atomically applied by the done event.
+     </description>
+diff --git a/src/config/rcxml.c b/src/config/rcxml.c
+index 092a928..c196975 100644
+--- a/src/config/rcxml.c
++++ b/src/config/rcxml.c
+@@ -1241,6 +1241,8 @@ entry(xmlNode *node, char *nodename, char *content)
+ 		}
+ 	} else if (!strcmp(nodename, "gap.core")) {
+ 		rc.gap = atoi(content);
++	} else if (!strcasecmp(nodename, "sekaianimations.core")) {
++		set_bool(content, &rc.sekai_animations);
+ 	} else if (!strcasecmp(nodename, "adaptiveSync.core")) {
+ 		set_adaptive_sync_mode(content, &rc.adaptive_sync);
+ 	} else if (!strcasecmp(nodename, "allowTearing.core")) {
+@@ -1653,6 +1655,7 @@ rcxml_init(void)
+ 	rc.blur.strength = 1.0f;
+ 
+ 	rc.gap = 0;
++	rc.sekai_animations = true;
+ 	rc.adaptive_sync = LAB_ADAPTIVE_SYNC_DISABLED;
+ 	rc.allow_tearing = LAB_TEARING_DISABLED;
+ 	rc.target_render_depth = LAB_RENDER_BIT_DEPTH_DEFAULT;
+diff --git a/src/idle.c b/src/idle.c
+index 8fc1736..9ddfdba 100644
+--- a/src/idle.c
++++ b/src/idle.c
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ 
+ #include "idle.h"
++#include "output.h"
+ #include <assert.h>
+ #include <stdlib.h>
+ #include <wlr/types/wlr_idle_notify_v1.h>
+@@ -86,6 +87,7 @@ idle_manager_create(struct wl_display *display)
+ void
+ idle_manager_notify_activity(struct wlr_seat *wlr_seat)
+ {
++	sekai_output_wake();   /* SekaiOS */
+ 	/*
+ 	 * The display destroy event might have been triggered
+ 	 * already and thus the manager would be NULL. Due to
+diff --git a/src/input/keyboard.c b/src/input/keyboard.c
+index 78dfbb4..945258b 100644
+--- a/src/input/keyboard.c
++++ b/src/input/keyboard.c
+@@ -533,6 +533,16 @@ handle_compositor_keybindings(struct keyboard *keyboard,
+ 	 * _all_ key press/releases are registered
+ 	 */
+ 	if (!locked) {
++		/* SekaiOS: 창을 끄는 중 Esc — 끌기 전 상태로 (최대화였으면 다시 최대화, 아니면 제자리). WorldLink 와 같게 */
++		if (server.input_mode == LAB_INPUT_STATE_MOVE && server.grabbed_view) {
++			for (int i = 0; i < keyinfo.translated.nr_syms; i++) {
++				if (keyinfo.translated.syms[i] == XKB_KEY_Escape) {
++					key_state_store_pressed_key_as_bound(event->keycode);
++					interactive_escape(server.grabbed_view);
++					return LAB_KEY_HANDLED_TRUE;
++				}
++			}
++		}
+ 		if (server.input_mode == LAB_INPUT_STATE_MENU) {
+ 			key_state_store_pressed_key_as_bound(event->keycode);
+ 			handle_menu_keys(&keyinfo.translated);
+diff --git a/src/interactive.c b/src/interactive.c
+index 9b5eeaf..202dca2 100644
+--- a/src/interactive.c
++++ b/src/interactive.c
+@@ -78,9 +78,39 @@ interactive_set_grab_context(const struct cursor_context *ctx)
+ 		cursor_get_resize_edges(server.seat.cursor, ctx);
+ }
+ 
++/* SekaiOS: 끌기 전 상태 — Esc 로 되돌린다 */
++static struct {
++	struct view *view;
++	enum view_axis maximized;
++	enum lab_edge tiled;
++	struct wlr_box geo;
++} sekai_drag_from;
++
++void
++interactive_escape(struct view *view)
++{
++	if (sekai_drag_from.view == view) {
++		if (sekai_drag_from.maximized != VIEW_AXIS_NONE) {
++			view_maximize(view, sekai_drag_from.maximized);
++		} else if (sekai_drag_from.tiled != LAB_EDGE_NONE) {
++			view_snap_to_edge(view, sekai_drag_from.tiled, /*across_outputs*/ false, /*combine*/ false);
++		} else {
++			view_move_resize(view, sekai_drag_from.geo);
++		}
++	}
++	sekai_drag_from.view = NULL;
++	interactive_cancel(view);
++}
++
+ void
+ interactive_begin(struct view *view, enum input_mode mode, enum lab_edge edges)
+ {
++	if (mode == LAB_INPUT_STATE_MOVE) {
++		sekai_drag_from.view = view;
++		sekai_drag_from.maximized = view->maximized;
++		sekai_drag_from.tiled = view->tiled;
++		sekai_drag_from.geo = view->pending;
++	}
+ 	assert(view);
+ 	/*
+ 	 * This function sets up an interactive move or resize operation, where
+diff --git a/src/output.c b/src/output.c
+index 2c5e87a..722c5ec 100644
+--- a/src/output.c
++++ b/src/output.c
+@@ -1308,6 +1308,33 @@ output_usable_area_in_layout_coords(struct output *output)
+ 	return box;
+ }
+ 
++/*
++ * SekaiOS: 화면을 끈(출력 전원 규약 — 전원 단추·자리 비움) 뒤 마우스·키 입력이 오면 다시 켠다
++ * (Hyprland 의 misc:mouse_move_enables_dpms·key_press_enables_dpms 와 같게). 꺼 둔 화면이 없으면 숫자만 보고 끝
++ */
++static int sekai_powered_off_count;
++
++void
++sekai_output_wake(void)
++{
++	if (sekai_powered_off_count <= 0) {
++		return;
++	}
++	struct output *output;
++	wl_list_for_each(output, &server.outputs, link) {
++		if (!output->sekai_powered_off) {
++			continue;
++		}
++		output->sekai_powered_off = false;
++		if (!output->wlr_output->enabled) {
++			wlr_output_state_set_enabled(&output->pending, true);
++			output_state_commit(output);
++		}
++	}
++	sekai_powered_off_count = 0;
++	cursor_update_image(&server.seat);
++}
++
+ void
+ handle_output_power_manager_set_mode(struct wl_listener *listener, void *data)
+ {
+@@ -1322,8 +1349,16 @@ handle_output_power_manager_set_mode(struct wl_listener *listener, void *data)
+ 		}
+ 		wlr_output_state_set_enabled(&output->pending, false);
+ 		output_state_commit(output);
++		if (!output->sekai_powered_off) {
++			output->sekai_powered_off = true;
++			sekai_powered_off_count++;
++		}
+ 		break;
+ 	case ZWLR_OUTPUT_POWER_V1_MODE_ON:
++		if (output->sekai_powered_off) {
++			output->sekai_powered_off = false;
++			sekai_powered_off_count--;
++		}
+ 		if (event->output->enabled) {
+ 			return;
+ 		}
+diff --git a/src/sekai-anim.c b/src/sekai-anim.c
+index 4854624..591b691 100644
+--- a/src/sekai-anim.c
++++ b/src/sekai-anim.c
+@@ -31,6 +31,7 @@
+ #include <wlr/util/log.h>
+ #include "common/border.h"
+ #include "common/mem.h"
++#include "config/rcxml.h"
+ #include "labwc.h"
+ #include "output.h"
+ #include "ssd.h"
+@@ -132,11 +133,12 @@ static int enabled = -1;
+ static bool
+ anim_enabled(void)
+ {
++	/* 설정(rc.xml <core><sekaiAnimations>, 다시 읽으면 바로) · 환경 변수 SEKAI_ANIM=0 (시험·문제 찾기) */
+ 	if (enabled < 0) {
+ 		const char *e = getenv("SEKAI_ANIM");
+ 		enabled = !(e && !strcmp(e, "0"));
+ 	}
+-	return enabled;
++	return enabled && rc.sekai_animations;
+ }
+ 
+ static int64_t
+diff --git a/src/sekai-shell.c b/src/sekai-shell.c
+index 5fff185..7b278bd 100644
+--- a/src/sekai-shell.c
++++ b/src/sekai-shell.c
+@@ -9,6 +9,7 @@
+ #include <scenefx/types/wlr_scene.h>
+ #include <wlr/types/wlr_layer_shell_v1.h>
+ #include <wlr/types/wlr_compositor.h>
++#include <wlr/types/wlr_cursor.h>
+ #include "sekai-shell.h"
+ #include "output.h"
+ #include "common/macros.h"
+@@ -30,7 +31,7 @@
+ #include "workspaces.h"
+ #include "sekai-shell-unstable-v1-protocol.h"
+ 
+-#define SEKAI_SHELL_VERSION 4   /* 2: sekai_window_v1.pid · 3: gesture · 4: query_layers */
++#define SEKAI_SHELL_VERSION 5   /* 2: sekai_window_v1.pid · 3: gesture · 4: query_layers · 5: query_cursor */
+ 
+ struct shell_client {
+ 	struct wl_resource *resource;
+@@ -536,10 +537,18 @@ m_query_layers(struct wl_client *c, struct wl_resource *resource)
+ 	sekai_shell_v1_send_layers_done(resource);
+ }
+ 
++/* 5판: 커서 자리 (레이아웃 좌표) — 셸의 마우스 올림 판단(작업 표시줄 미리보기)·커서 밑에 놓기 */
++static void
++m_query_cursor(struct wl_client *c, struct wl_resource *resource)
++{
++	sekai_shell_v1_send_cursor(resource, (int32_t)server.seat.cursor->x, (int32_t)server.seat.cursor->y);
++}
++
+ static const struct sekai_shell_v1_interface shell_impl = {
+ 	.destroy = m_destroy,
+ 	.set_magnifier = m_set_magnifier,
+ 	.query_layers = m_query_layers,
++	.query_cursor = m_query_cursor,
+ };
+ 
+ static void
