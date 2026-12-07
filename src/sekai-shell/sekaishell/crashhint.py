@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import threading
+import time
 
 from gi.repository import GLib
 
@@ -15,6 +16,7 @@ from . import config, dbg
 
 STATE = "/var/lib/sekai/last-crash.json"
 FIRST_DELAY = 12
+MAX_AGE = 7 * 86400   # 이보다 오래된 비정상 종료는 알리지 않음
 
 
 class CrashHint:
@@ -35,6 +37,15 @@ class CrashHint:
             return
         cid = str(c.get("id") or "")
         if not cid or config.state("crash_seen", "") == cid:
+            return
+        # 오래된 기록은 알리지 않는다 — "이미 알림" 은 사용자마다라, 새로 만든 계정이 처음 로그인하면 몇 주 전 오류를
+        #   새 일처럼 알렸다 (12-07 sekai-pc miku: 10-26 기록)
+        try:
+            when = float(c.get("time") or 0)
+        except (TypeError, ValueError):
+            when = 0
+        if time.time() - when > MAX_AGE:
+            config.set_state("crash_seen", cid)
             return
         config.set_state("crash_seen", cid)
         dbg(f"[crash] 지난번 비정상 종료 {cid}")

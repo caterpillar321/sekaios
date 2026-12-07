@@ -278,4 +278,7 @@ def _run(selected, outdir, q, ui, results):
         if not vm.session_up():
             print("  ! 세션이 없다 — 다시 로그인", flush=True)
             vm.login(q)
+        elif config.REAL and vm.locked():
+            print("  ! 잠금 화면 — 풀고 이어 간다", flush=True)
+            vm.unlock(q)
     return results

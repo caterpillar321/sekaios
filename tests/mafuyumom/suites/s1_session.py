@@ -119,7 +119,7 @@ def taskbar_search_mode(t):
         t.q.move(x, y)
         time.sleep(0.3)
         t.click(x, y, btn="right")
-        t.expect(t.ui.wait(app=PANEL, role="menu", name="검색", timeout=5), "우클릭 메뉴에 검색 (하위 메뉴)")
+        t.expect(t.ui.wait(app=PANEL, role="menu", name="검색", timeout=5, need_xy=False), "우클릭 메뉴에 검색 (하위 메뉴)")
         # 키는 하나씩 — 로그인하고 처음 여는 메뉴는 보이고 나서 키보드를 잡기까지 늦어, 두 키를 한꺼번에(down+right)
         #   보내면 둘 다 흘렀다. 검색 줄이 골라진 걸 보고 하위 메뉴로
         for _ in range(3):
@@ -127,7 +127,7 @@ def taskbar_search_mode(t):
             if t.wait(lambda: "selected" in (t.ui.find(app=PANEL, role="menu", name="검색") or {}).get("states", []), 1.5):
                 break
         t.key("right")
-        t.expect(t.ui.wait(app=PANEL, role="radio menu item", name=label, timeout=3), f"검색 › {label}")
+        t.expect(t.ui.wait(app=PANEL, role="radio menu item", name=label, timeout=3, need_xy=False), f"검색 › {label}")
         for _ in range(4):
             if "selected" in (t.ui.find(app=PANEL, role="radio menu item", name=label) or {}).get("states", []):
                 break

@@ -181,10 +181,32 @@ def close_all_windows(timeout=10):
     return False
 
 
-def login(q, timeout=120):
-    """로그인 화면에서 암호를 쳐 들어간다 — 작업 표시줄이 뜰 때까지"""
-    if session_up():
+def locked():
+    return remote.run('pgrep -f "/usr/bin/sekai-loc[k]" >/dev/null', session=False, timeout=10).ok
+
+
+def unlock(q, timeout=20):
+    """잠금 화면이면 암호를 쳐 푼다 — 실기는 시험 사이·조사하는 동안 자리 비움으로 잠긴다. 잠긴 채 돌리면 모든 클릭이
+    잠금 화면으로 가 엉뚱한 실패가 났다 (12-07 sekai-pc: 작업 표시줄 우클릭 메뉴 시험이 잠금 화면에 대고 돌았다)"""
+    if not locked():
         return True
+    q.key("esc")                             # 화면이 꺼져 있으면 깨우기 (암호 칸에 글자가 들어가지 않게 Esc)
+    time.sleep(1.5)
+    q.type(config.PASSWORD)
+    q.key("ret")
+    end = time.time() + timeout
+    while time.time() < end:
+        if not locked():
+            time.sleep(1.5)
+            return True
+        time.sleep(1)
+    return False
+
+
+def login(q, timeout=120):
+    """로그인 화면에서 암호를 쳐 들어간다 — 작업 표시줄이 뜰 때까지. 이미 들어가 있는데 잠겨 있으면 푼다"""
+    if session_up():
+        return unlock(q)
     if not wait_greeter():
         return False
     time.sleep(3)

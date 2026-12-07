@@ -89,12 +89,15 @@ class UI:
         r = self.call(req) or []
         return r if all else (r[0] if r else None)
 
-    def wait(self, timeout=10, sensitive=False, **kw):
-        """보일 때까지 — sensitive=True 면 눌 수 있게(꺼져 있지 않게) 될 때까지"""
+    def wait(self, timeout=10, sensitive=False, need_xy=True, **kw):
+        """보일 때까지 — sensitive=True 면 눌 수 있게(꺼져 있지 않게) 될 때까지.
+        need_xy=False 면 화면 좌표를 몰라도 찾은 것으로 — 키보드로만 다루는 팝업 메뉴용. 팝업은 화면 자리를 앱의 다른
+        표면(작업 표시줄·알림 풍선)에 빗대 짐작하는데, 같은 앱의 표면이 둘 이상이면 좌표가 비어 메뉴가 떠 있어도 못 찾았다
+        (12-07 sekai-pc: 알림 풍선이 떠 있는 동안 작업 표시줄 우클릭 메뉴)"""
         end = time.time() + timeout
         while True:
             n = self.find(**kw)
-            if n and n.get("cx") is not None and (not sensitive or "sensitive" in n.get("states", [])):
+            if n and (not need_xy or n.get("cx") is not None) and (not sensitive or "sensitive" in n.get("states", [])):
                 return n
             if time.time() > end:
                 return None
