@@ -16,7 +16,6 @@ SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 P="$(cd "$SELF/../.." && pwd)"
 PKGDIR="$P/packages"
 BUILDER="${BUILDER:-sekai-main}"
-META_VER="0.1.2-sekai1"   # 0.1.2: labwc → worldlink (WorldLink, 2026-12-07)
 BPO="libwayland-client0 libwayland-server0 libwayland-cursor0 libwayland-egl1 libxkbcommon0 libxkbcommon-x11-0 libxkbregistry0 libxml2-16"
 
 say() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
@@ -35,11 +34,17 @@ for f in $(cat /tmp/labwc-bpo.list); do
 done
 sed 's/^/    /' /tmp/labwc-bpo.list
 
-say "메타 패키지 sekai-labwc $META_VER"
 # WorldLink(labwc 포크)는 꾸러미 이름 worldlink, 판에 에포크 1: (파일 이름엔 안 들어간다)
 LABWC_VER=$(sed -n 's/^worldlink_\(.*\)_amd64\.deb$/\1/p' /tmp/labwc-pack.list | sort -V | tail -1)
 [ -n "$LABWC_VER" ] || { echo "E: worldlink(labwc 포크) 패키지가 없다"; exit 1; }
 LABWC_VER="1:$LABWC_VER"
+# 메타 꾸러미 판에 worldlink 리비전을 넣는다 — Depends 가 그때그때 최신 worldlink 를 요구해 내용이 바뀌는데 판이 고정(0.1.2-sekai1)
+#   이라 같은 번호의 다른 꾸러미가 게시됐다. apt 는 "올릴 것 있음"으로 띄우지만 같은 판이라 설치하지 않아, 설정 › 업데이트가
+#   "모두 설치"를 눌러도 그대로·다시 확인하면 또 있음으로 맴돌았다 (2026-12-07 P5405). 0.1.3 부터 0.1.3+wlNN-sekai1
+WL_REV=$(printf '%s' "$LABWC_VER" | sed -n 's/.*sekai\([0-9]\+\)$/\1/p')
+[ -n "$WL_REV" ] || { echo "E: worldlink 리비전을 못 읽음 ($LABWC_VER)"; exit 1; }
+META_VER="0.1.3+wl${WL_REV}-sekai1"
+say "메타 패키지 sekai-labwc $META_VER"
 ST=$(mktemp -d)
 trap 'rm -rf "$ST"' EXIT
 mkdir -p "$ST/DEBIAN" "$ST/usr/share/doc/sekai-labwc"

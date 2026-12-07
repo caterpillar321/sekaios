@@ -94,6 +94,36 @@ fi
 
 cd "$REPO.tmp"
 apt-ftparchive packages pool/main > "dists/$SUITE/main/binary-amd64/Packages"
+# 같은 판 번호에 다른 내용은 거부한다 — 게시된 Packages(지난번 repo/)와 견주어. apt 는 그런 꾸러미를 "올릴 것 있음"으로
+#   띄우지만 같은 판이라 설치하지 않아, 모든 설치본의 설정 › 업데이트가 "모두 설치"를 눌러도 그대로 맴돈다
+#   (2026-12-07 sekai-labwc 0.1.2-sekai1). 판을 올려 다시 만들 것
+OLD_PKGS="$REPO/dists/$SUITE/main/binary-amd64/Packages"
+if [ -f "$OLD_PKGS" ]; then
+    clash=$(python3 - "$OLD_PKGS" "dists/$SUITE/main/binary-amd64/Packages" <<'PY'
+import sys
+def read(p):
+    out, cur = {}, {}
+    for line in open(p, encoding="utf-8", errors="replace").read().split("\n") + [""]:
+        if not line.strip():
+            if "Package" in cur:
+                out[(cur["Package"], cur.get("Version", ""))] = cur.get("SHA256", "")
+            cur = {}
+        elif ":" in line and not line.startswith(" "):
+            k, v = line.split(":", 1)
+            cur[k] = v.strip()
+    return out
+old, new = read(sys.argv[1]), read(sys.argv[2])
+for key, sha in new.items():
+    if key in old and old[key] != sha:
+        print(f"{key[0]} {key[1]}")
+PY
+)
+    if [ -n "$clash" ]; then
+        echo "E: 이미 게시한 판 번호인데 내용이 다른 꾸러미가 있습니다 — 판을 올려 다시 만드세요:"
+        printf '   %s\n' $clash | paste - -
+        exit 1
+    fi
+fi
 gzip -9kn "dists/$SUITE/main/binary-amd64/Packages"
 apt-ftparchive \
     -o APT::FTPArchive::Release::Origin=SekaiOS \
