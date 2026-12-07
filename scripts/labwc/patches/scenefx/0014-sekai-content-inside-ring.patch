@@ -1,0 +1,127 @@
+diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
+index 22b6af1..acb0176 100644
+--- a/types/scene/wlr_scene.c
++++ b/types/scene/wlr_scene.c
+@@ -322,6 +322,8 @@ static pixman_region32_t create_corner_location_region(struct fx_corner_radii co
+ 	return corner_region;
+ }
+ 
++static struct wlr_box sekai_inset_rounded(struct wlr_box b, float tl, float tr, float br, float bl);
++
+ static void scene_node_opaque_region(struct wlr_scene_node *node, int x, int y,
+ 		pixman_region32_t *opaque) {
+ 	int width, height;
+@@ -376,7 +378,7 @@ static void scene_node_opaque_region(struct wlr_scene_node *node, int x, int y,
+ 		// subtract the corners from the opaque region
+ 		if (!fx_corner_radii_is_empty(&scene_buffer->corners)) {
+ 			/*
+-			 * SekaiOS: 실제로 깎아 그리는 모양에 맞춘다 — 둥근 버퍼는 반지름을 2 화면 픽셀 크게 그리고(sekai_under_ring),
++			 * SekaiOS: 실제로 깎아 그리는 모양에 맞춘다 — 둥근 버퍼는 둥근 변에서 1 칸 안쪽을 깎고(sekai_inset_rounded),
+ 			 * CSD 창은 창 영역(sekai_clip)으로 잘라 그 귀퉁이에서 깎는다. 원래대로(버퍼 자기 상자 귀퉁이, 원래 반지름) 빼면
+ 			 * 곡선 바로 바깥 몇 칸이 "불투명"으로 남아 그 밑(그림자·바탕)을 안 그렸고, 내용도 거기는 안 그려 예전 화면이
+ 			 * 남은 밝은 칸이 곡선 시작점에 생겼다 — 모서리가 "댕강" 잘린 듯 보였다 (사용자 지적, 12-07)
+@@ -385,7 +387,7 @@ static void scene_node_opaque_region(struct wlr_scene_node *node, int x, int y,
+ 			uint16_t *v[4] = { &cr.top_left, &cr.top_right, &cr.bottom_right, &cr.bottom_left };
+ 			for (int i = 0; i < 4; i++) {
+ 				if (*v[i] > 1) {
+-					*v[i] += 2;      // 화면 픽셀 +2 는 논리 픽셀로 2 이하 (배율 ≥ 1)
++					*v[i] += 1;      // 안쪽 상자(1 화면 픽셀 ≤ 1 논리 픽셀)에서 깎는 곡선까지 넉넉히
+ 				}
+ 			}
+ 			int cx = x, cy = y, cw = width, ch = height;
+@@ -396,6 +398,10 @@ static void scene_node_opaque_region(struct wlr_scene_node *node, int x, int y,
+ 				ch = scene_buffer->sekai_clip.height;
+ 				pixman_region32_intersect_rect(opaque, opaque, cx, cy, cw, ch);
+ 			}
++			// 둥근 변의 가장자리 한 칸은 내용이 안 그린다(고리 몫) — 불투명에서 뺀다
++			struct wlr_box in = sekai_inset_rounded((struct wlr_box){ cx, cy, cw, ch },
++				cr.top_left, cr.top_right, cr.bottom_right, cr.bottom_left);
++			pixman_region32_intersect_rect(opaque, opaque, in.x, in.y, in.width, in.height);
+ 			pixman_region32_t corners = create_corner_location_region(cr, cx, cy, cw, ch);
+ 			pixman_region32_subtract(opaque, opaque, &corners);
+ 			pixman_region32_fini(&corners);
+@@ -1995,22 +2001,32 @@ static float get_luminance_multiplier(const struct wlr_color_luminances *src_lum
+ }
+ 
+ /*
+- * SekaiOS: 창 내용·제목줄처럼 모서리가 둥근 버퍼는 반지름을 2 화면 픽셀 크게 그린다. 테두리 고리는 내용과 같은
+- * 반올림 상자에서 1 픽셀 안으로 겹쳐(안쪽 곡선 = 원래 반지름) 바깥쪽으로 두께만큼 그려지므로, 내용 상자 = 고리
+- * 바깥 상자(두께 1)다. 이때 내용 곡선이 고리 띠(안쪽~바깥 곡선) 가운데에 오는 반지름이 +2 (두께 1·2·3 모두 띠 안)
+- * — 내용의 부드러운 경계가 고리 아래로 숨어 바탕이 비치지도, 고리 바깥으로 삐져나오지도 않는다.
+- * (예전: 고리 안쪽 반지름 줄이기 → 대각선 테두리가 얇아짐, 내용 반지름 −1 → 고리를 겹치게 한 뒤엔 귀퉁이가 삐져나옴)
++ * SekaiOS: 모서리가 둥근 버퍼(창 내용·제목줄)는 둥근 모서리가 닿는 변에서 1 화면 픽셀 안쪽 상자(= 테두리 고리의 안쪽
++ * 상자)를 반지름 −0.5 로 깎는다 (sekai_inset_rounded). 그러면 내용 곡선이 고리 안쪽 곡선에 붙고(살짝 바깥 — 고리 안쪽
++ * 부드러운 칸 밑은 내용), 고리 바깥쪽 부드러운 칸 밑에는 그림자·바탕만 깔린다. 내용을 고리 바깥 가장자리까지 그리면
++ * (예전 0011, 반지름 +2) 곡선이 직선과 만나는 칸 밑에 어두운 내용이 깔려 그 칸이 진해지고 모서리가 모따기처럼
++ * 보였다 (사용자 지적, 12-07). 둥근 모서리가 없는 변(제목줄 아래·내용 위)은 그대로 — 둘 사이에 틈이 나지 않게
+  */
+ static struct fx_corner_fradii sekai_under_ring(struct fx_corner_fradii c) {
+ 	float *v[4] = { &c.top_left, &c.top_right, &c.bottom_right, &c.bottom_left };
+ 	for (int i = 0; i < 4; i++) {
+ 		if (*v[i] > 1.5f) {
+-			*v[i] += 2.0f;
++			*v[i] -= 0.5f;
+ 		}
+ 	}
+ 	return c;
+ }
+ 
++static struct wlr_box sekai_inset_rounded(struct wlr_box b, float tl, float tr, float br, float bl) {
++	if (tl > 0.01f || tr > 0.01f) { b.y += 1; b.height -= 1; }
++	if (bl > 0.01f || br > 0.01f) { b.height -= 1; }
++	if (tl > 0.01f || bl > 0.01f) { b.x += 1; b.width -= 1; }
++	if (tr > 0.01f || br > 0.01f) { b.width -= 1; }
++	if (b.width < 1) b.width = 1;
++	if (b.height < 1) b.height = 1;
++	return b;
++}
++
+ static void scene_entry_render(struct render_list_entry *entry, const struct render_data *data) {
+ 	struct wlr_scene_node *node = entry->node;
+ 	struct fx_gles_render_pass *fx_pass = fx_get_render_pass(data->render_pass);
+@@ -2178,9 +2194,11 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+ 				};
+ 				transform_output_box(&sp_box, data);
+ 			}
++			struct fx_corner_fradii sp_f = sekai_under_ring(fx_corner_radii_scale(sp_corners, data->scale));
++			sp_box = sekai_inset_rounded(sp_box, sp_f.top_left, sp_f.top_right, sp_f.bottom_right, sp_f.bottom_left);
+ 			struct fx_render_rounded_rect_options sp_options = {
+ 				.base = {
+-					.box = sp_box,   // SekaiOS: 고리와 같은 안쪽 상자
++					.box = sp_box,   // SekaiOS: 둥근 변은 고리 안쪽 상자
+ 					.color = {
+ 						.r = (float)scene_buffer->single_pixel_buffer_color[0] / (float)UINT32_MAX,
+ 						.g = (float)scene_buffer->single_pixel_buffer_color[1] / (float)UINT32_MAX,
+@@ -2190,7 +2208,7 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+ 					},
+ 					.clip = &render_region,
+ 				},
+-				.corners = sekai_under_ring(fx_corner_radii_scale(sp_corners, data->scale)),
++				.corners = sp_f,
+ 				.clipped_region = {
+ 					.area = { 0 },
+ 					.corners = { 0 },
+@@ -2288,6 +2306,10 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+ 			.corners = sekai_under_ring(fx_corner_radii_scale(buffer_corners, data->scale)),
+ 			.clipped_region = {0},
+ 		};
++		if (!fx_corner_radii_is_empty(&buffer_corners)) {
++			sekai_round_box = sekai_inset_rounded(sekai_round_box, tex_options.corners.top_left,
++				tex_options.corners.top_right, tex_options.corners.bottom_right, tex_options.corners.bottom_left);
++		}
+ 		// SekaiOS: 그릴 창 영역 — 그 바깥은 버리고 모서리도 그 상자에 (효과 셰이더가 clip_box 기준으로 자른다)
+ 		struct wlr_box sekai_clip_box;
+ 		if (!wlr_box_empty(&scene_buffer->sekai_clip)) {
+@@ -2295,8 +2317,10 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+ 				.x = x + scene_buffer->sekai_clip.x, .y = y + scene_buffer->sekai_clip.y,
+ 				.width = scene_buffer->sekai_clip.width, .height = scene_buffer->sekai_clip.height,
+ 			};
+-			transform_output_box(&sekai_clip_box, data);   // 경계 칸의 창 바깥은 고리가 덮는다
+-			tex_options.clip_box = &sekai_clip_box;
++			transform_output_box(&sekai_clip_box, data);
++			sekai_clip_box = sekai_inset_rounded(sekai_clip_box, tex_options.corners.top_left,
++				tex_options.corners.top_right, tex_options.corners.bottom_right, tex_options.corners.bottom_left);
++			tex_options.clip_box = &sekai_clip_box;   // 둥근 변의 가장자리 한 칸은 고리가 그린다
+ 			if (fx_corner_fradii_is_empty(&tex_options.corners)) {
+ 				// 모서리가 없어도 효과 셰이더를 써야 잘린다 (아주 작은 반지름)
+ 				tex_options.corners = (struct fx_corner_fradii){ 0.001f, 0.001f, 0.001f, 0.001f };

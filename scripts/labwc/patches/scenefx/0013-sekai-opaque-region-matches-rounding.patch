@@ -1,0 +1,34 @@
+diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
+index 6018639..22b6af1 100644
+--- a/types/scene/wlr_scene.c
++++ b/types/scene/wlr_scene.c
+@@ -375,7 +375,28 @@ static void scene_node_opaque_region(struct wlr_scene_node *node, int x, int y,
+ 
+ 		// subtract the corners from the opaque region
+ 		if (!fx_corner_radii_is_empty(&scene_buffer->corners)) {
+-			pixman_region32_t corners = create_corner_location_region(scene_buffer->corners, x, y, width, height);
++			/*
++			 * SekaiOS: 실제로 깎아 그리는 모양에 맞춘다 — 둥근 버퍼는 반지름을 2 화면 픽셀 크게 그리고(sekai_under_ring),
++			 * CSD 창은 창 영역(sekai_clip)으로 잘라 그 귀퉁이에서 깎는다. 원래대로(버퍼 자기 상자 귀퉁이, 원래 반지름) 빼면
++			 * 곡선 바로 바깥 몇 칸이 "불투명"으로 남아 그 밑(그림자·바탕)을 안 그렸고, 내용도 거기는 안 그려 예전 화면이
++			 * 남은 밝은 칸이 곡선 시작점에 생겼다 — 모서리가 "댕강" 잘린 듯 보였다 (사용자 지적, 12-07)
++			 */
++			struct fx_corner_radii cr = scene_buffer->corners;
++			uint16_t *v[4] = { &cr.top_left, &cr.top_right, &cr.bottom_right, &cr.bottom_left };
++			for (int i = 0; i < 4; i++) {
++				if (*v[i] > 1) {
++					*v[i] += 2;      // 화면 픽셀 +2 는 논리 픽셀로 2 이하 (배율 ≥ 1)
++				}
++			}
++			int cx = x, cy = y, cw = width, ch = height;
++			if (!wlr_box_empty(&scene_buffer->sekai_clip)) {
++				cx = x + scene_buffer->sekai_clip.x;
++				cy = y + scene_buffer->sekai_clip.y;
++				cw = scene_buffer->sekai_clip.width;
++				ch = scene_buffer->sekai_clip.height;
++				pixman_region32_intersect_rect(opaque, opaque, cx, cy, cw, ch);
++			}
++			pixman_region32_t corners = create_corner_location_region(cr, cx, cy, cw, ch);
+ 			pixman_region32_subtract(opaque, opaque, &corners);
+ 			pixman_region32_fini(&corners);
+ 		}
