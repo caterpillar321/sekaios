@@ -43,9 +43,10 @@ release_splash() {
     done
 }
 
-# 합성기 — 세션과 같게 /etc/sekai/compositor (labwc 면 labwc, 아니면 WorldLink). 로그인 화면엔 사용자 설정이 없다
+# 합성기 — 세션과 같게 /etc/sekai/compositor (worldlink 라고 적혀 있으면 WorldLink, 아니면 labwc — 깔려 있으면).
+#   로그인 화면엔 사용자 설정이 없다
 COMPOSITOR=worldlink
-if [ "$(cat /etc/sekai/compositor 2>/dev/null)" = labwc ] && command -v labwc >/dev/null 2>&1 \
+if [ "$(head -n1 /etc/sekai/compositor 2>/dev/null)" != worldlink ] && command -v labwc >/dev/null 2>&1 \
         && [ -d /usr/share/sekai/greeter-labwc ]; then
     COMPOSITOR=labwc
 fi

@@ -634,6 +634,7 @@ Maintainer: SekaiOS <sekai@localhost>
 Section: metapackages
 Priority: optional
 Depends: sekai-de (= ${FULL}), sekaios-base (= ${FULL}), sekai-shell (= ${FULL}),
+ sekai-labwc,
  binutils, foot, fuzzel, xterm,
  firmware-amd-graphics, firmware-intel-graphics, firmware-nvidia-graphics, firmware-misc-nonfree,
  firmware-iwlwifi, firmware-realtek, firmware-atheros, firmware-mediatek, firmware-sof-signed,

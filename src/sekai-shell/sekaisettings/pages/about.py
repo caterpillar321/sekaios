@@ -70,15 +70,15 @@ COMPOSITOR_FILE = os.path.expanduser("~/.config/sekai/compositor")
 
 
 def _chosen_compositor():
-    """다음 로그인에 쓸 합성기 — 사용자 파일, 없으면 시스템 파일(/etc/sekai/compositor), 없으면 worldlink"""
+    """다음 로그인에 쓸 합성기 — 사용자 파일, 없으면 시스템 파일(/etc/sekai/compositor), 없으면 labwc (sekai-session 과 같게)"""
     for path in (COMPOSITOR_FILE, "/etc/sekai/compositor"):
         try:
             with open(path, encoding="utf-8") as f:
                 v = f.readline().strip()
-            return "labwc" if v == "labwc" else "worldlink"
+            return "worldlink" if v == "worldlink" else "labwc"
         except OSError:
             continue
-    return "worldlink"
+    return "labwc"
 
 
 def _choose_compositor(v):
@@ -120,7 +120,7 @@ def build_about(store):
     if shutil.which("labwc") and os.path.isdir("/usr/share/sekai/labwc"):
         # labwc 를 깐 PC (sekai-labwc) — 다음 로그인에 쓸 합성기를 고른다. 바로 죽으면 세션이 WorldLink 로 다시 띄운다
         row(s, "다음 로그인에 쓸 합성기", "바꾸면 로그아웃 후 다시 로그인할 때부터",
-            control=combo([("worldlink", "WorldLink"), ("labwc", "labwc (새 합성기, 시험)")], _chosen_compositor(),
+            control=combo([("labwc", "labwc (기본)"), ("worldlink", "WorldLink (예전 합성기)")], _chosen_compositor(),
                           _choose_compositor))
 
     s = p.section("하드웨어")

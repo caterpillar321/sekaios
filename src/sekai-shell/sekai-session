@@ -96,10 +96,12 @@ s = Store(); s.write_hypr_fragment(); theme.apply_system(theme.mode_of(s.get("ap
 #   (NVIDIA 에선 정상 종료도 오류 코드를 낸다). 단 신호로 죽었으면(충돌 — 128 이상) 표시가 있어도 고장이다:
 #   exec-once 는 첫 화면을 내보내기 전에 돌아서, 첫 화면을 그리다 죽어도 표시는 남는다 (Z97, 2026-12-05)
 UP="${XDG_RUNTIME_DIR:-/tmp}/sekai-session.up"
-# 합성기 고르기 — ~/.config/sekai/compositor (없으면 /etc/sekai/compositor) 의 첫 줄. 기본은 WorldLink.
+# 합성기 고르기 — ~/.config/sekai/compositor (없으면 /etc/sekai/compositor) 의 첫 줄. 기본은 labwc (2026-12-07 부터 —
+#   깔려 있으면). worldlink 라고 적으면 WorldLink. labwc 가 바로 죽으면 아래에서 WorldLink 로 다시 띄운다
 #   labwc: SekaiOS 의 labwc 포크(설정 /usr/share/sekai/labwc, 사용자 덮어쓰기 ~/.config/sekai/labwc). docs/design/labwc-prototype.md
 COMPOSITOR=$(head -n1 "$HOME/.config/sekai/compositor" 2>/dev/null || head -n1 /etc/sekai/compositor 2>/dev/null)
-case "$COMPOSITOR" in labwc) command -v labwc >/dev/null 2>&1 && [ -d /usr/share/sekai/labwc ] || COMPOSITOR=worldlink ;; *) COMPOSITOR=worldlink ;; esac
+case "$COMPOSITOR" in worldlink) ;; *) COMPOSITOR=labwc ;; esac
+[ "$COMPOSITOR" = labwc ] && { command -v labwc >/dev/null 2>&1 && [ -d /usr/share/sekai/labwc ] || COMPOSITOR=worldlink; }
 run_labwc() {
     # hw-env.sh 가 고른 그래픽 카드(aquamarine 용 AQ_DRM_DEVICES)를 wlroots 에도 — 모니터가 꽂힌 카드만 있으면 그것을
     if [ -n "${SEKAI_AQ_SAFE:-}" ]; then WLR_DRM_DEVICES="$SEKAI_AQ_SAFE"
