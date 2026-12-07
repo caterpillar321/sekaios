@@ -134,7 +134,8 @@ class WlrHypr:
             # 2판: 창의 pid · 3판: 터치패드 제스처 · 4판: 셸 화면 목록 · 5판: 커서 자리
             #   6판: 커서 옮기기 · 돋보기 초점 · 주의 끌기(urgent) · 크기 고정 (옛 labwc 는 그 아래 — 아는 만큼만)
             #   7판: 접근성 알림 (고정 키 상태 · Shift 다섯 번 · 오른쪽 Shift 8초)
-            self.sekai_ver = min(found["sekai_shell_v1"][1], 7)
+            #   8판: 앱의 첫 창 크기 (셸이 기억한 크기로 처음부터 연다 — set_app_size)
+            self.sekai_ver = min(found["sekai_shell_v1"][1], 8)
             self.sekai = reg.bind(found["sekai_shell_v1"][0], SekaiMgr, self.sekai_ver)
             self.sekai.dispatcher["window"] = self._s_new
             self.sekai.dispatcher["drag_begin"] = self._s_drag_begin
@@ -640,6 +641,11 @@ class WlrHypr:
                     self.sekai.set_magnifier_focus(1, int(float(v[0])), int(float(v[1])))
                 else:
                     self.sekai.set_magnifier_focus(0, 0, 0)
+            elif verb == "sekaiappsize" and s and self.sekai_ver >= 8:
+                # 앱의 첫 창 크기 — 합성기가 첫 configure 에 실어 처음부터 그 크기로 가운데에 연다 (windows.py)
+                v = arg.split()
+                if len(v) == 3:
+                    self.sekai.set_app_size(v[0], int(float(v[1])), int(float(v[2])))
             elif verb == "movecursor" and s and self.sekai_ver >= 6:
                 v = arg.split()
                 self.sekai.warp_cursor(int(float(v[0])), int(float(v[1])))

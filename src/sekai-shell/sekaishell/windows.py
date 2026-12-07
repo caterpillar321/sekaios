@@ -80,6 +80,7 @@ class WindowManager:
         self._poll_one_src = 0
         self.mon_ws = {}           # 모니터 이름 → 보이던 워크스페이스 id (모니터가 빠질 때 창을 옮기려고)
         self.sizes = self._load()
+        self._push_sizes()
         GLib.timeout_add_seconds(3, self._poll)
 
     # ── 저장 ──
@@ -90,6 +91,22 @@ class WindowManager:
             return {k: v for k, v in d.items() if isinstance(v, list) and len(v) == 2}
         except Exception:
             return {}
+
+    def _push_sizes(self, only=None):
+        """기억한 크기를 합성기에 미리 알린다 — WorldLink(labwc 포크, 규약 8판)는 앱의 첫 창을 처음부터 그 크기로
+        가운데에 연다. 예전엔 앱이 제 크기로 뜬 뒤 _opened 가 옮겨, 열기 애니메이션이 처음 자리에서 시작했다가
+        튀었다 (P5405 설정 창). 레거시(Hyprland)는 dispatch 를 모르니 보내지 않는다 (그쪽은 _opened 가 그대로)"""
+        if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+            return
+        sizes = {**{k: list(v) for k, v in DEFAULT_SIZES.items()}, **self.sizes}
+        for cls, (w, h) in sizes.items():
+            if only is not None and cls != only:
+                continue
+            if cls and " " not in cls and cls not in SKIP_CLASSES:
+                try:
+                    self.hypr.dispatch(f"sekaiappsize {cls} {int(w)} {int(h)}")
+                except Exception as e:
+                    dbg("[win] 크기 알리기 실패", cls, e)
 
     def _save(self):
         try:
@@ -777,6 +794,7 @@ class WindowManager:
         if w >= MIN_W and h >= MIN_H:
             self.sizes[cls] = [int(w), int(h)]
             self._save()
+            self._push_sizes(cls)
             dbg(f"[win] {cls} 크기 기억 {w}x{h}")
 
     def _opened(self, addr):

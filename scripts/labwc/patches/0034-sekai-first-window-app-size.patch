@@ -1,0 +1,230 @@
+diff --git a/include/sekai-shell.h b/include/sekai-shell.h
+index 3f3f764..583fc2a 100644
+--- a/include/sekai-shell.h
++++ b/include/sekai-shell.h
+@@ -24,4 +24,6 @@ bool sekai_shell_wants_gestures(void);
+ bool sekai_shell_gesture(const char *kind, uint32_t fingers, const char *direction);
+ /* 7판: 접근성 알림 (고정 키 상태·Shift 다섯 번·오른쪽 Shift 8초) */
+ void sekai_shell_a11y(const char *name, const char *arg);
++/* 8판: 셸이 기억한 앱의 첫 창 크기 (내용 + 서버 제목줄, 테두리 빼고) — 없으면 false */
++bool sekai_shell_app_size(const char *app_id, int *width, int *height);
+ #endif
+diff --git a/include/view.h b/include/view.h
+index 4945086..6a00c15 100644
+--- a/include/view.h
++++ b/include/view.h
+@@ -188,6 +188,7 @@ struct view {
+ 	struct wlr_scene_tree *sekai_csd_ring_tree;
+ 	struct wlr_scene_rect *sekai_csd_ring[2];
+ 	/* SekaiOS: 앱이 제목줄을 그리는 창의 그림자 (SceneFX 상자 그림자, 창 아래 층) */
++	bool sekai_app_sized;   /* SekaiOS: 첫 configure 를 셸이 기억한 크기로 보냈다 — 처음 자리는 가운데 (xdg.c) */
+ 	struct wlr_scene_tree *sekai_csd_shadow_tree;
+ 	struct wlr_scene_shadow *sekai_csd_shadow;
+ 	int sekai_csd_shadow_radius;
+diff --git a/protocols/sekai-shell-unstable-v1.xml b/protocols/sekai-shell-unstable-v1.xml
+index 3dc524c..7e9d58e 100644
+--- a/protocols/sekai-shell-unstable-v1.xml
++++ b/protocols/sekai-shell-unstable-v1.xml
+@@ -38,7 +38,7 @@
+     pixels. Desktops (workspaces) are numbered from 1.
+   </description>
+ 
+-  <interface name="sekai_shell_v1" version="7">
++  <interface name="sekai_shell_v1" version="8">
+     <description summary="shell integration manager">
+       On bind, a window event is sent for every mapped window, followed by
+       the window's initial state and a done event on each window.
+@@ -201,9 +201,23 @@
+       <arg name="enabled" type="uint"/>
+       <arg name="scale" type="fixed"/>
+     </request>
++
++    <request name="set_app_size" since="8">
++      <description summary="the size the first window of an app opens at">
++        The shell remembers the size of each app's last main window. When the first window of
++        app_id (no parent, not asking to be maximized or fullscreen) is created, the compositor
++        asks it for this size in the initial configure and centers it in the usable area before
++        it is shown, so it never appears at another size or place first. width and height are
++        the window's box as the shell sees it: the content plus a server-side title bar, if
++        any, without borders. 0 0 forgets the app.
++      </description>
++      <arg name="app_id" type="string"/>
++      <arg name="width" type="int"/>
++      <arg name="height" type="int"/>
++    </request>
+   </interface>
+ 
+-  <interface name="sekai_window_v1" version="7">
++  <interface name="sekai_window_v1" version="8">
+     <description summary="a window, as seen by the shell">
+       State events are atomically applied by the done event.
+     </description>
+diff --git a/src/sekai-shell.c b/src/sekai-shell.c
+index 9d41a9a..bcc6ab7 100644
+--- a/src/sekai-shell.c
++++ b/src/sekai-shell.c
+@@ -37,8 +37,8 @@
+ #include <xcb/xcb_icccm.h>
+ #endif
+ 
+-#define SEKAI_SHELL_VERSION 7   /* 2: sekai_window_v1.pid · 3: gesture · 4: query_layers · 5: query_cursor
+-                                   6: warp_cursor · set_magnifier_focus · urgent · fixed_size · 7: a11y */
++#define SEKAI_SHELL_VERSION 8   /* 2: sekai_window_v1.pid · 3: gesture · 4: query_layers · 5: query_cursor
++                                   6: warp_cursor · set_magnifier_focus · urgent · fixed_size · 7: a11y · 8: set_app_size */
+ 
+ struct shell_client {
+ 	struct wl_resource *resource;
+@@ -615,6 +615,62 @@ m_set_magnifier_focus(struct wl_client *c, struct wl_resource *resource, uint32_
+ 	magnifier_set_focus(!!enabled, x, y);
+ }
+ 
++/* 8판: 앱의 첫 창 크기 (셸이 기억한 것) — xdg.c 의 첫 configure 가 쓴다 */
++struct app_size {
++	struct wl_list link;
++	char *app_id;
++	int width, height;
++};
++static struct wl_list app_sizes = { &app_sizes, &app_sizes };
++
++static void
++m_set_app_size(struct wl_client *c, struct wl_resource *resource, const char *app_id,
++		int32_t width, int32_t height)
++{
++	if (!app_id || !*app_id) {
++		return;
++	}
++	struct app_size *a, *found = NULL;
++	wl_list_for_each(a, &app_sizes, link) {
++		if (!strcmp(a->app_id, app_id)) {
++			found = a;
++			break;
++		}
++	}
++	if (width <= 0 || height <= 0) {
++		if (found) {
++			wl_list_remove(&found->link);
++			free(found->app_id);
++			free(found);
++		}
++		return;
++	}
++	if (!found) {
++		found = znew(*found);
++		found->app_id = xstrdup(app_id);
++		wl_list_insert(&app_sizes, &found->link);
++	}
++	found->width = width;
++	found->height = height;
++}
++
++bool
++sekai_shell_app_size(const char *app_id, int *width, int *height)
++{
++	if (!app_id) {
++		return false;
++	}
++	struct app_size *a;
++	wl_list_for_each(a, &app_sizes, link) {
++		if (!strcmp(a->app_id, app_id)) {
++			*width = a->width;
++			*height = a->height;
++			return true;
++		}
++	}
++	return false;
++}
++
+ static const struct sekai_shell_v1_interface shell_impl = {
+ 	.destroy = m_destroy,
+ 	.set_magnifier = m_set_magnifier,
+@@ -622,6 +678,7 @@ static const struct sekai_shell_v1_interface shell_impl = {
+ 	.query_cursor = m_query_cursor,
+ 	.warp_cursor = m_warp_cursor,
+ 	.set_magnifier_focus = m_set_magnifier_focus,
++	.set_app_size = m_set_app_size,
+ };
+ 
+ static void
+diff --git a/src/xdg.c b/src/xdg.c
+index 6c4dfc1..fcfbaa7 100644
+--- a/src/xdg.c
++++ b/src/xdg.c
+@@ -25,6 +25,7 @@
+ #include "view.h"
+ #include "ssd.h"
+ #include "sekai-shell.h"
++#include "theme.h"
+ #include "view-impl-common.h"
+ #include "window-rules.h"
+ #include "workspaces.h"
+@@ -125,6 +126,50 @@ set_fullscreen_from_request(struct view *view,
+ 	view_set_fullscreen(view, requested->fullscreen);
+ }
+ 
++/*
++ * SekaiOS: 앱의 첫 창은 셸이 기억한 크기로 처음부터 연다 (규약 8판 set_app_size). 예전에는 앱이 제 기본 크기로 뜬 뒤
++ * 셸이 약 80ms 뒤에 기억한 크기로 가운데에 옮겨, 열기 애니메이션이 처음 자리(위쪽)에서 시작했다가 튀었다
++ * (P5405 설정 창). 첫 configure 에 크기를 실어 보내고 처음 자리를 쓸 수 있는 영역 가운데로 정하면 한 번에 제자리로 뜬다
++ */
++static void set_pending_configure_serial(struct view *view, uint32_t serial);
++
++static bool
++sekai_first_of_app(struct view *view)
++{
++	struct view *v;
++	wl_list_for_each(v, &server.views, link) {
++		if (v != view && v->mapped && v->app_id && !strcmp(v->app_id, view->app_id)) {
++			return false;
++		}
++	}
++	return true;
++}
++
++static void
++sekai_initial_app_size(struct view *view, struct wlr_xdg_toplevel *toplevel, struct view *parent)
++{
++	int w, h;
++	if (parent || toplevel->requested.fullscreen || toplevel->requested.maximized
++			|| !view->app_id || !*view->app_id || !output_is_usable(view->output)
++			|| !sekai_shell_app_size(view->app_id, &w, &h) || !sekai_first_of_app(view)) {
++		return;
++	}
++	/* 셸이 보는 크기는 내용 + 서버가 그리는 제목줄 — 앱에게는 내용 크기를 */
++	int bar = view_wants_decorations(view) ? rc.theme->titlebar_height : 0;
++	int bw = view_wants_decorations(view) ? rc.theme->border_width : 0;
++	struct wlr_box usable = output_usable_area_in_layout_coords(view->output);
++	w = MIN(w, usable.width - 2 * bw);
++	h = MIN(h - bar, usable.height - bar - 2 * bw);
++	if (w < 100 || h < 50) {
++		return;
++	}
++	uint32_t serial = wlr_xdg_toplevel_set_size(toplevel, w, h);
++	if (serial > 0) {
++		set_pending_configure_serial(view, serial);
++	}
++	view->sekai_app_sized = true;
++}
++
+ /* Called from map/commit handler and updates view->pending.x/y directly */
+ static void
+ set_initial_position(struct view *view)
+@@ -146,6 +191,11 @@ set_initial_position(struct view *view)
+ 			view_compute_centered_position(view, &parent->pending,
+ 				view->pending.width, view->pending.height,
+ 				&view->pending.x, &view->pending.y);
++		} else if (view->sekai_app_sized) {
++			/* SekaiOS: 셸이 기억한 크기로 연 첫 창 — 셸처럼 쓸 수 있는 영역 가운데 */
++			view_compute_centered_position(view, NULL,
++				view->pending.width, view->pending.height,
++				&view->pending.x, &view->pending.y);
+ 		} else {
+ 			view_compute_position_by_policy(view, &view->pending,
+ 				/* allow_cursor */ true, rc.placement_policy);
+@@ -260,6 +310,7 @@ handle_commit(struct wl_listener *listener, void *data)
+ 		if (toplevel->requested.maximized) {
+ 			view_maximize(view, VIEW_AXIS_BOTH);
+ 		}
++		sekai_initial_app_size(view, toplevel, parent);
+ 		return;
+ 	}
+ 
