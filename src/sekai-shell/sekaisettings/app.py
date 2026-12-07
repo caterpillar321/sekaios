@@ -160,9 +160,9 @@ class SettingsWindow(Gtk.Window):
             self.list.add(r)
             self._rows[pg["id"]] = r
 
-        from .pages.about import image_build
-        b = image_build()
-        ver = Gtk.Label(label="SekaiOS 1.0 (Hatsune)" + (f" · 빌드 {b.split()[0]}" if b else ""), xalign=0)
+        from .pages.about import os_build
+        b = os_build()
+        ver = Gtk.Label(label="SekaiOS 1.0 (Hatsune)" + (f" · 빌드 {b}" if b else ""), xalign=0)
         ver.get_style_context().add_class("side-foot")
         side.pack_start(ver, False, False, 0)
         return side

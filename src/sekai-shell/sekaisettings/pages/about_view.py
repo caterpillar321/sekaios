@@ -294,7 +294,7 @@ def _hero(page, store, osr, build):
     chips.set_margin_top(8)
     chips.add(_chip(osr.get("PRETTY_NAME", "SekaiOS"), "chip chip-accent"))
     if build:
-        chips.add(_chip(f"빌드 {build}"))
+        chips.add(_chip(f"빌드 {build}"))       # 지금 판의 빌드 (업데이트로 올라간다)
     for child in chips.get_children():
         child.set_can_focus(False)
     txt.pack_start(chips, False, False, 0)
@@ -458,9 +458,10 @@ def _tool(grid, icon, title, sub, cmd):
 def build(store, about):
     """about: about.py 모듈 (정보 함수 _os_release·_cpu·_meminfo·image_build·_compositor·합성기 고르기)"""
     osr = about._os_release()
-    build_no = about.image_build()
+    build_no = about.image_build()                  # 처음 설치한 이미지 (/etc/sekai/build)
+    os_b = about.os_build()                         # 지금 판 — 업데이트로 올라간다
     p = Page("시스템 정보")
-    p.add_widget(_hero(p, store, osr, build_no))
+    p.add_widget(_hero(p, store, osr, os_b))
 
     # ── 장치 사양 ──
     lines = []
@@ -512,8 +513,9 @@ def build(store, about):
     card, grid = _card("SekaiOS", lambda: "\n".join(olines))
     ver = osr.get("VERSION", "-")
     code = osr.get("VERSION_CODENAME", "")
-    _spec(grid, "mint", "버전", ver.split(" (")[0], f"코드네임 {code.capitalize()}" if code else None)
-    olines += [f"이름\t{osr.get('PRETTY_NAME', 'SekaiOS')}", f"버전\t{ver}"]
+    _spec(grid, "mint", "버전", ver.split(" (")[0] + (f" · 빌드 {os_b}" if os_b else ""),
+          f"코드네임 {code.capitalize()}" if code else None)
+    olines += [f"이름\t{osr.get('PRETTY_NAME', 'SekaiOS')}", f"버전\t{ver}", f"빌드\t{os_b or '-'}"]
     if build_no:
         b = build_no.replace(" (개발용)", "")
         date = ""

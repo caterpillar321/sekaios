@@ -428,6 +428,10 @@ CTRL
 # ─────────────────────────────────────────────────────────
 echo "==> sekaios-base 스테이징"
 stage_tree "$P/src/sekaios-base" "$STAGE_B"
+# 지금 판의 빌드 번호 — 업데이트를 받으면 이 번호가 된다 (윈도우처럼). 처음 설치한 이미지 번호는 /etc/sekai/build 에 그대로
+#   (설정 › 시스템 정보 "설치한 이미지"). config/build-number — ISO 를 구울 때와 같은 번호 (2026-12-07 사용자: "빌번 올려줘")
+mkdir -p "$STAGE_B/usr/share/sekai"
+printf 'BUILD=%s\nDATE=%s\n' "$(tr -dc 0-9 < "$P/config/build-number")" "$(date +%Y-%m-%d)" > "$STAGE_B/usr/share/sekai/os-build"
 cat > "$STAGE_B/DEBIAN/preinst" <<PRI
 #!/bin/sh
 set -e

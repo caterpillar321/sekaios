@@ -95,6 +95,20 @@ def _choose_compositor(v):
         f.write(("worldlink-legacy" if v == "worldlink-legacy" else "worldlink") + "\n")
 
 
+def os_build():
+    """지금 판의 빌드 번호 (sekaios-base 가 업데이트로 가져오는 /usr/share/sekai/os-build) → "0009" 또는 None.
+    없으면(옛 판) 설치 이미지 번호"""
+    try:
+        d = dict(ln.strip().split("=", 1) for ln in open("/usr/share/sekai/os-build", encoding="utf-8") if "=" in ln)
+        b = d.get("BUILD", "")
+        if b.isdigit():
+            return b
+    except OSError:
+        pass
+    b = image_build()
+    return b.split()[0] if b else None
+
+
 def image_build():
     """설치 이미지의 빌드 번호 (/etc/sekai/build — ISO 를 구울 때 들어간다) → "0001" · "0001 (개발용)" 또는 None"""
     try:
