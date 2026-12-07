@@ -573,12 +573,9 @@ def build(store, about):
     # 내장 디스크만 — USB 로 붙인 외장(DAS·외장 SSD)은 꽂았다 빼는 것이라 PC 사양이 아니다 (사용자: "das 의 디스크도
     #   보여주는거 맞음?"). 외장은 나중에 저장소 설정에서
     drv = [x for x in drives() if not x["usb"]]
-    if drv:
-        tot = sum(x["size"] for x in drv)
-        _spec(grid, "cyan", "저장소", f"내장 드라이브 {len(drv)}개 · 모두 {_dec_size(tot)}",
-              f"시스템 {human_bytes(du.used)} / {human_bytes(du.total)} 사용" if du else None,
-              frac=du.used / du.total if du and du.total else None)
-    elif du:
+    # 저장소는 아래 드라이브 카드가 디스크마다 보여 준다 — 여기에 요약 타일을 또 두면 같은 이야기를 두 번 했다 (사용자 지적).
+    #   드라이브를 못 읽었을 때만 시스템 디스크 사용량을 여기에
+    if not drv and du:
         _spec(grid, "cyan", "저장소", f"{human_bytes(du.used)} / {human_bytes(du.total)}", f"남은 공간 {human_bytes(du.free)}",
               frac=du.used / du.total if du.total else None)
     if bat:
@@ -597,8 +594,8 @@ def build(store, about):
             tags = [x["kind"], _dec_size(x["size"])]
             if x["sys"]:
                 tags.append("SekaiOS 시스템")
-            if x["letter"]:
-                tags.append(x["letter"])
+            if x["letter"] and not x["sys"]:
+                pass                                    # 드라이브 문자는 타일 머리에 이미 (D:)
             if x["total"]:
                 sub = " · ".join(tags) + f"\n{human_bytes(x['used'])} / {human_bytes(x['total'])} 사용"
                 frac = x["used"] / x["total"]
@@ -606,7 +603,7 @@ def build(store, about):
                 sub = " · ".join(tags) + ("\n연결 안 됨" if not x["mounted"] else "")
                 frac = None
             _spec(grid, "cyan", x["letter"] or ("시스템" if x["sys"] else "드라이브"), x["model"], sub, frac=frac)
-            dl.append(f"{x['model']}\t{' · '.join(tags)}" + (f" · {human_bytes(x['used'])}/{human_bytes(x['total'])}"
+            dl.append(f"{(x['letter'] + ' ') if x['letter'] else ''}{x['model']}\t{' · '.join(tags)}" + (f" · {human_bytes(x['used'])}/{human_bytes(x['total'])}"
                                                            if x["total"] else ""))
         lines += [f"드라이브\t{d}" for d in dl]
         p.add_widget(card)
