@@ -7,8 +7,8 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk  # noqa: E402
 
-from ..util import LOCK_NOW, human_bytes, spawn
-from ..widgets import Page, button, combo, info, row
+from ..util import LOCK_NOW, spawn
+from ..widgets import Page, button, combo, row
 
 
 def _os_release():
@@ -62,7 +62,10 @@ def _compositor():
     Hyprland 의 포크 — 2026-12-07 까지 이름이 WorldLink), 또는 기본 화면 모드의 xfwm4"""
     if os.environ.get("SEKAI_BASIC") == "1" or os.environ.get("XDG_SESSION_TYPE") == "x11":
         return "xfwm4 (기본 화면 모드)"
-    if os.environ.get("LABWC_PID"):
+    # 세션 밖에서 띄워도(시험·원격) 맞게 — 환경 변수가 없으면 실제로 떠 있는 내 합성기 프로세스로
+    import subprocess
+    mine = subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "labwc"], capture_output=True).returncode == 0
+    if os.environ.get("LABWC_PID") or (mine and not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")):
         v = _pkg_version("worldlink") or _pkg_version("labwc")
         return f"WorldLink {v} (labwc 기반)" if v else "WorldLink (labwc 기반)"
     v = _pkg_version("worldlink-legacy") or _pkg_version("hyprland")
@@ -105,47 +108,10 @@ def image_build():
 
 
 def build_about(store):
-    osr = _os_release()
-    p = Page("시스템 정보")
-
-    s = p.section("운영체제")
-    row(s, "이름", icon=["sekaios", "distributor-logo", "computer"],
-        control=info(osr.get("PRETTY_NAME", "SekaiOS")))
-    row(s, "버전", control=info(osr.get("VERSION", "-")))
-    b = image_build()
-    if b:
-        row(s, "빌드", "이 PC 를 설치한 이미지", control=info(b))
-    row(s, "코드네임", control=info(osr.get("VERSION_CODENAME", "-")))
-    row(s, "기반", control=info("Debian %s (%s)" % (
-        osr.get("DEBIAN_VERSION_ID", "?"), osr.get("DEBIAN_VERSION_CODENAME", "?"))))
-    row(s, "커널", control=info(platform.release()))
-    row(s, "데스크톱", control=info("SekaiOS 셸"))
-    row(s, "화면 합성기", "창을 화면에 그리는 부품", control=info(_compositor()))
-    if shutil.which("labwc") and os.path.isdir("/usr/share/sekai/labwc"):
-        # WorldLink 를 깐 PC (sekai-labwc) — 다음 로그인에 쓸 합성기를 고른다. 바로 죽으면 세션이 레거시로 다시 띄운다
-        row(s, "다음 로그인에 쓸 합성기", "바꾸면 로그아웃 후 다시 로그인할 때부터",
-            control=combo([("worldlink", "WorldLink (기본)"), ("worldlink-legacy", "WorldLink 레거시 (Hyprland 기반)")],
-                          _chosen_compositor(), _choose_compositor))
-
-    s = p.section("하드웨어")
-    row(s, "프로세서", icon=["cpu", "computer"], control=info(_cpu()))
-    row(s, "메모리", control=info(human_bytes(_meminfo())))
-    try:
-        du = shutil.disk_usage("/")
-        row(s, "저장소 (/)", control=info(
-            f"{human_bytes(du.used)} 사용 / {human_bytes(du.total)}"))
-    except Exception:
-        pass
-    row(s, "호스트 이름", control=info(platform.node()))
-
-    s = p.section("도구")
-    row(s, "시스템 모니터", "실행 중인 프로세스와 자원 사용량",
-        icon=["utilities-system-monitor", "xfce4-taskmanager"],
-        control=button("열기", lambda: spawn("sekai-taskmgr")))
-    row(s, "터미널", "명령줄",
-        icon=["utilities-terminal", "terminal"],
-        control=button("열기", lambda: spawn(store.get("apps", "terminal", "sekai-terminal"))))
-    return p
+    """설정 › 시스템 정보 — 화면은 about_view.py (머리 카드·사양 타일·도구), 정보 함수는 여기"""
+    import sys
+    from . import about_view
+    return about_view.build(store, sys.modules[__name__])
 
 
 def build_power(store):

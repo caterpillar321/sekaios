@@ -391,3 +391,69 @@ label.side-hit-sub { color: @text3; font-size: 9pt; }
     transition: background 400ms ease-out;
 }
 label.section-title.item-found { border-radius: 4px; }
+
+/* 시스템 정보 (pages/about_view.py) — 머리 카드 · 사양 타일 · 도구 타일 */
+box.about-hero {
+    background: @card; border-radius: 10px; margin: 4px 0 18px 0;
+    box-shadow: 0 1px 2px alpha(#000000, 0.28), 0 6px 18px alpha(#000000, 0.12);
+}
+box.about-hero-in { padding: 20px 24px; }
+.narrow box.about-hero-in { padding: 18px; }
+label.about-name  { font-size: 20pt; font-weight: 700; color: @fg; }
+label.about-model { font-size: 11pt; color: @text2; }
+label.chip {
+    font-size: 9pt; color: @text2; padding: 3px 10px; border-radius: 999px;
+    background: alpha(@fg, 0.06); border: 1px solid alpha(@fg, 0.06);
+}
+label.chip-accent { color: @accent; background: alpha(@accent, 0.12); border-color: alpha(@accent, 0.30); font-weight: 600; }
+box.device-screen {
+    padding: 5px; border-radius: 7px; background: #0d0f10;
+    border: 1px solid alpha(@fg, 0.14); box-shadow: 0 3px 10px alpha(#000000, 0.35);
+}
+box.device-base  { background: mix(@card, @fg, 0.22); border-radius: 0 0 6px 6px; margin-top: -1px; }
+box.device-neck  { background: mix(@card, @fg, 0.18); }
+box.device-foot  { background: mix(@card, @fg, 0.22); border-radius: 3px; }
+
+box.spec-card {
+    background: @card; border-radius: 10px; margin-bottom: 14px; padding: 4px 4px 12px 4px;
+    box-shadow: 0 1px 2px alpha(#000000, 0.22);
+}
+box.spec-card-head { padding: 8px 10px 4px 16px; }
+label.spec-card-title { font-size: 12pt; font-weight: 700; color: @fg; }
+button.flat-btn { background: transparent; border-color: transparent; padding: 4px 10px; }
+button.flat-btn:hover { background: @hover; }
+button.flat-btn label, button.flat-btn image { color: @text2; }
+grid.spec-grid { padding: 0 12px; }
+flowbox.spec-grid flowboxchild, flowbox flowboxchild { padding: 0; background: transparent; }
+box.spec {
+    padding: 9px 12px; border-radius: 7px;
+    background: alpha(@fg, 0.035); border: 1px solid alpha(@fg, 0.05);
+}
+label.spec-cap { font-size: 9pt; color: @text3; }
+label.spec-val { font-size: 11pt; font-weight: 600; color: @fg; }
+label.spec-sub { font-size: 9pt; color: @text2; }
+box.dot { border-radius: 999px; min-width: 8px; min-height: 8px; }
+box.dot-blue   { background: #7d9cf0; }
+box.dot-purple { background: #b18ef0; }
+box.dot-green  { background: #5fcf8e; }
+box.dot-orange { background: #f0a560; }
+box.dot-cyan   { background: #5ec6de; }
+box.dot-yellow { background: #e6c35a; }
+box.dot-red    { background: #e0707a; }
+box.dot-gray   { background: alpha(@fg, 0.45); }
+box.dot-teal   { background: mix(@accent, #3a7bd5, 0.35); }
+box.dot-mint   { background: @accent; }
+levelbar.spec-bar trough { background: alpha(@fg, 0.08); border: none; border-radius: 999px; min-height: 5px; padding: 0; }
+levelbar.spec-bar block.filled { background: @accent; border: none; border-radius: 999px; }
+levelbar.spec-bar block.empty { background: transparent; border: none; }
+
+button.tool-tile {
+    background: @card; border: 1px solid transparent; border-radius: 8px; padding: 9px 12px;
+    box-shadow: 0 1px 2px alpha(#000000, 0.18);
+    transition: background 120ms ease-out, border-color 120ms ease-out;
+}
+button.tool-tile:hover { background: mix(@card, @fg, 0.05); border-color: alpha(@accent, 0.35); }
+label.tool-title { font-size: 10.5pt; font-weight: 600; color: @fg; }
+label.tool-sub   { font-size: 9pt; color: @text2; }
+button.hero-link { padding: 3px 8px; margin-left: -8px; }
+button.hero-link label { color: @accent; }

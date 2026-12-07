@@ -507,11 +507,33 @@ class WlrHypr:
         if aw:
             gx, gy, cw, ch = aw["geo"][:4]
             focus = self._out_of(gx + cw / 2, gy + ch / 2)
+        # 진짜 모드·배율·주사율은 wlr-randr 에서 — GDK 는 웨이랜드 출력의 정수 배율만 알아 1.6 을 2 로 올려
+        #   2560x1600 160% 화면이 3200x2000 200% 로 보였다 (P5405, 설정 › 시스템 정보). 배율은 1/120 단위로
+        #   (화면 설정 규약이 1/256 단위로 되읽어 1.6 이 1.6016 으로 온다)
+        real = {}
+        try:
+            import time
+            if time.monotonic() - getattr(self, "_randr_at", -99) > 2:
+                from . import wlrctl
+                self._randr = {m["name"]: m for m in wlrctl.monitors()}
+                self._randr_at = time.monotonic()
+            real = self._randr
+        except Exception as e:
+            print("[wlr] wlr-randr 를 못 읽음", e, flush=True)
         res = []
         for i, (name, x, y, w, h, ux, uy, uw, uh) in enumerate(self.outs):
             sc = next((f for g, f in gdk if g.x == x and g.y == y), 1)
-            res.append({"id": i, "name": name, "description": name, "x": x, "y": y,
-                        "width": w * sc, "height": h * sc, "scale": float(sc), "transform": 0, "focused": i == focus,
+            r = real.get(name)
+            if r and r.get("width") and r.get("scale"):
+                sc = round(float(r["scale"]) * 120) / 120
+                pw, ph = int(r["width"]), int(r["height"])
+                if r.get("transform", 0) % 2:
+                    pw, ph = ph, pw
+            else:
+                pw, ph = w * sc, h * sc
+            res.append({"id": i, "name": name, "description": (r or {}).get("description") or name, "x": x, "y": y,
+                        "refreshRate": float((r or {}).get("refreshRate") or 60.0),
+                        "width": pw, "height": ph, "scale": float(sc), "transform": 0, "focused": i == focus,
                         "activeWorkspace": {"id": a, "name": str(a)},
                         "reserved": [ux - x, uy - y, (x + w) - (ux + uw), (y + h) - (uy + uh)]})
         return res
