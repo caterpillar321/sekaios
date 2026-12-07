@@ -133,7 +133,8 @@ class WlrHypr:
         if "sekai_shell_v1" in found:
             # 2판: 창의 pid · 3판: 터치패드 제스처 · 4판: 셸 화면 목록 · 5판: 커서 자리
             #   6판: 커서 옮기기 · 돋보기 초점 · 주의 끌기(urgent) · 크기 고정 (옛 labwc 는 그 아래 — 아는 만큼만)
-            self.sekai_ver = min(found["sekai_shell_v1"][1], 6)
+            #   7판: 접근성 알림 (고정 키 상태 · Shift 다섯 번 · 오른쪽 Shift 8초)
+            self.sekai_ver = min(found["sekai_shell_v1"][1], 7)
             self.sekai = reg.bind(found["sekai_shell_v1"][0], SekaiMgr, self.sekai_ver)
             self.sekai.dispatcher["window"] = self._s_new
             self.sekai.dispatcher["drag_begin"] = self._s_drag_begin
@@ -149,6 +150,8 @@ class WlrHypr:
             # 세 손가락 이상 쓸기 — WorldLink 의 sekaigesture 와 같은 꼴로 (패널의 on_gesture 가 받는다)
             self.sekai.dispatcher["gesture"] = lambda _m, kind, fingers, direction: self._emit(
                 "sekaigesture", f"{kind},{fingers},{direction}")
+            # 접근성 — WorldLink 의 sekaisticky·sekaia11y 와 같은 이름으로 (A11y.on_event 가 받는다)
+            self.sekai.dispatcher["a11y"] = lambda _m, name, arg: self._emit(name, arg)
         elif "zwlr_foreign_toplevel_manager_v1" in found:
             n, v = found["zwlr_foreign_toplevel_manager_v1"]
             self.wlr = reg.bind(n, WlrMgr, min(v, 3))

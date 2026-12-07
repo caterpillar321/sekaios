@@ -136,7 +136,11 @@ class Monitor:
     def sock_path(self):
         sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
         rt = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-        return os.path.join(rt, "hypr", sig, ".sekaia11y.sock") if sig else None
+        if sig:
+            return os.path.join(rt, "hypr", sig, ".sekaia11y.sock")
+        # labwc (patches/0032 src/sekai-a11y.c) — 웨이랜드 소켓 이름마다 하나
+        wd = os.environ.get("WAYLAND_DISPLAY")
+        return os.path.join(rt, f".sekaia11y-{wd}.sock") if wd and "/" not in wd else None
 
     def connect(self):
         if self.sock:

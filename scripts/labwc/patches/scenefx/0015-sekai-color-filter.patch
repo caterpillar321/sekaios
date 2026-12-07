@@ -1,0 +1,301 @@
+diff --git a/include/render/fx_renderer/fx_renderer.h b/include/render/fx_renderer/fx_renderer.h
+index ba6cc4b..4f0ee9d 100644
+--- a/include/render/fx_renderer/fx_renderer.h
++++ b/include/render/fx_renderer/fx_renderer.h
+@@ -203,6 +203,7 @@ struct fx_renderer {
+ 		struct blur_shader blur1;
+ 		struct blur_shader blur2;
+ 		struct blur_effects_shader blur_effects;
++		struct sekai_color_filter_shader sekai_color_filter;
+ 	} shaders;
+ 
+ 	struct wl_list buffers; // fx_framebuffer.link
+diff --git a/include/render/fx_renderer/shaders.h b/include/render/fx_renderer/shaders.h
+index 36f1b69..5e679d0 100644
+--- a/include/render/fx_renderer/shaders.h
++++ b/include/render/fx_renderer/shaders.h
+@@ -177,4 +177,19 @@ struct blur_effects_shader {
+ 
+ bool link_blur_effects_program(struct blur_effects_shader *shader);
+ 
++// SekaiOS: 접근성 색 필터 (화면 전체 후처리)
++struct sekai_color_filter_shader {
++	GLuint program;
++	GLint proj;
++	GLint tex_proj;
++	GLint tex;
++	GLint pos_attrib;
++	GLint row_r;
++	GLint row_g;
++	GLint row_b;
++	GLint invert;
++};
++
++bool link_sekai_color_filter_program(struct sekai_color_filter_shader *shader);
++
+ #endif
+diff --git a/include/scenefx/render/pass.h b/include/scenefx/render/pass.h
+index 2f7b299..0af1b55 100644
+--- a/include/scenefx/render/pass.h
++++ b/include/scenefx/render/pass.h
+@@ -162,4 +162,11 @@ void fx_render_pass_read_to_buffer(struct fx_gles_render_pass *pass,
+ 		pixman_region32_t *region, struct fx_framebuffer *dst_buffer,
+ 		struct fx_framebuffer *src_buffer);
+ 
++/**
++ * SekaiOS: 접근성 색 필터 — 다 그린 화면(region)에 out = clamp(M · (invert ? 1−c : c)) 를 건다.
++ * m 은 행 순서 3×3. 여분 버퍼(effects_buffer)로 복사한 뒤 셰이더로 다시 그린다
++ */
++bool fx_render_pass_sekai_color_filter(struct fx_gles_render_pass *pass,
++		pixman_region32_t *region, const float m[9], bool invert);
++
+ #endif
+diff --git a/include/scenefx/types/wlr_scene.h b/include/scenefx/types/wlr_scene.h
+index 15b7b72..ff825bb 100644
+--- a/include/scenefx/types/wlr_scene.h
++++ b/include/scenefx/types/wlr_scene.h
+@@ -334,6 +334,15 @@ struct wlr_scene_output {
+ 		struct wlr_drm_syncobj_timeline *out_timeline;
+ 		uint64_t out_point;
+ 	} WLR_PRIVATE;
++
++	/*
++	 * SekaiOS: 접근성 색 필터 (wlr_scene_output_sekai_set_color_filter) — 반드시 맨 끝에.
++	 * labwc 는 wlr_scene_output_layout_add_output 처럼 SceneFX 가 따로 내보내지 않는 함수를 wlroots 것으로 부른다 —
++	 * wlroots 는 이 구조체를 자기 배치로 읽으므로 앞쪽 칸의 위치가 바뀌면 안 된다 (중간에 넣었더니 시작하자마자 죽었다)
++	 */
++	bool sekai_cf_on;
++	bool sekai_cf_invert;
++	float sekai_cf_m[9];
+ };
+ 
+ struct wlr_scene_timer {
+@@ -866,6 +875,13 @@ void wlr_scene_output_destroy(struct wlr_scene_output *scene_output);
+ /**
+  * Set the output's position in the scene-graph.
+  */
++/**
++ * SekaiOS: 접근성 색 필터 — 이 출력에 그린 화면 전체에 out = clamp(M · (invert ? 1−c : c)).
++ * m 은 행 순서 3×3, NULL 이면 끈다. 켜 있으면 매 프레임 화면 전체를 다시 그리고 직접 스캔아웃을 쓰지 않는다
++ */
++void wlr_scene_output_sekai_set_color_filter(struct wlr_scene_output *scene_output,
++	const float *m, bool invert);
++
+ void wlr_scene_output_set_position(struct wlr_scene_output *scene_output,
+ 	int lx, int ly);
+ 
+diff --git a/render/fx_renderer/fx_pass.c b/render/fx_renderer/fx_pass.c
+index 0258c4e..7c8640e 100644
+--- a/render/fx_renderer/fx_pass.c
++++ b/render/fx_renderer/fx_pass.c
+@@ -1310,6 +1310,52 @@ done:
+ 	pixman_region32_fini(&region);
+ }
+ 
++bool fx_render_pass_sekai_color_filter(struct fx_gles_render_pass *pass,
++		pixman_region32_t *region, const float m[9], bool invert) {
++	struct fx_renderer *renderer = pass->buffer->renderer;
++	struct sekai_color_filter_shader *shader = &renderer->shaders.sekai_color_filter;
++	if (!shader->program || !region || !pixman_region32_not_empty(region)
++			|| !pass->fx_offscreen_buffers || !pass->fx_offscreen_buffers->effects_buffer) {
++		return false;
++	}
++	struct fx_framebuffer *copy = pass->fx_offscreen_buffers->effects_buffer;
++	// 1) 다 그린 화면을 여분 버퍼로 (읽으면서 같은 버퍼에 쓸 수는 없다)
++	fx_render_pass_read_to_buffer(pass, region, copy, pass->buffer);
++
++	struct wlr_texture *wlr_tex = fx_texture_from_buffer(&renderer->wlr_renderer, copy->buffer);
++	if (!wlr_tex) {
++		return false;
++	}
++	struct fx_texture *texture = fx_get_texture(wlr_tex);
++
++	// 2) 그 사본을 필터 셰이더로 원래 버퍼에 다시 — 같은 크기·변환 없음·섞지 않음
++	fx_framebuffer_bind(pass->buffer);
++	struct wlr_box dst_box = { 0, 0, pass->buffer->buffer->width, pass->buffer->buffer->height };
++	struct wlr_fbox src_fbox = { 0, 0, 1, 1 };
++
++	glDisable(GL_BLEND);
++	glDisable(GL_STENCIL_TEST);
++	push_fx_debug(renderer);
++	glUseProgram(shader->program);
++	glActiveTexture(GL_TEXTURE0);
++	glBindTexture(texture->target, texture->tex);
++	glTexParameteri(texture->target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++	glTexParameteri(texture->target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++	glUniform1i(shader->tex, 0);
++	glUniform3f(shader->row_r, m[0], m[1], m[2]);
++	glUniform3f(shader->row_g, m[3], m[4], m[5]);
++	glUniform3f(shader->row_b, m[6], m[7], m[8]);
++	glUniform1f(shader->invert, invert ? 1.0f : 0.0f);
++	set_proj_matrix(shader->proj, pass->projection_matrix, &dst_box);
++	set_tex_matrix(shader->tex_proj, WL_OUTPUT_TRANSFORM_NORMAL, &src_fbox);
++	render(&dst_box, region, shader->pos_attrib);
++	glBindTexture(texture->target, 0);
++	pop_fx_debug(renderer);
++
++	wlr_texture_destroy(wlr_tex);
++	return true;
++}
++
+ static const char *reset_status_str(GLenum status) {
+ 	switch (status) {
+ 	case GL_GUILTY_CONTEXT_RESET_KHR:
+diff --git a/render/fx_renderer/fx_renderer.c b/render/fx_renderer/fx_renderer.c
+index 8d0a7b2..1777430 100644
+--- a/render/fx_renderer/fx_renderer.c
++++ b/render/fx_renderer/fx_renderer.c
+@@ -98,6 +98,7 @@ static inline void free_shaders(struct fx_renderer *renderer) {
+ 	glDeleteProgram(renderer->shaders.blur1.program);
+ 	glDeleteProgram(renderer->shaders.blur2.program);
+ 	glDeleteProgram(renderer->shaders.blur_effects.program);
++	glDeleteProgram(renderer->shaders.sekai_color_filter.program);
+ 	pop_fx_debug(renderer);
+ }
+ 
+@@ -436,6 +437,11 @@ static bool link_shaders(struct fx_renderer *renderer) {
+ 		wlr_log(WLR_ERROR, "Could not link blur_effects shader");
+ 		goto error;
+ 	}
++	// SekaiOS: 색 필터는 없어도 화면은 그려야 한다 — 실패하면 필터만 꺼진 채로
++	if (!link_sekai_color_filter_program(&renderer->shaders.sekai_color_filter)) {
++		wlr_log(WLR_ERROR, "Could not link sekai_color_filter shader (color filters disabled)");
++		renderer->shaders.sekai_color_filter.program = 0;
++	}
+ 
+ 	return true;
+ 
+diff --git a/render/fx_renderer/shaders.c b/render/fx_renderer/shaders.c
+index 781aed4..d7eb73d 100644
+--- a/render/fx_renderer/shaders.c
++++ b/render/fx_renderer/shaders.c
+@@ -22,6 +22,7 @@
+ #include "blur1_frag_src.h"
+ #include "blur2_frag_src.h"
+ #include "blur_effects_frag_src.h"
++#include "sekai_color_filter_frag_src.h"
+ 
+ static GLuint compile_shader_src(GLuint type, const GLchar *src, bool quiet) {
+ 	GLuint shader = glCreateShader(type);
+@@ -397,3 +398,20 @@ bool link_blur_effects_program(struct blur_effects_shader *shader) {
+ 
+ 	return true;
+ }
++
++bool link_sekai_color_filter_program(struct sekai_color_filter_shader *shader) {
++	GLuint prog;
++	shader->program = prog = link_program(sekai_color_filter_frag_src);
++	if (!shader->program) {
++		return false;
++	}
++	shader->proj = glGetUniformLocation(prog, "proj");
++	shader->tex = glGetUniformLocation(prog, "tex");
++	shader->pos_attrib = glGetAttribLocation(prog, "pos");
++	shader->tex_proj = glGetUniformLocation(prog, "tex_proj");
++	shader->row_r = glGetUniformLocation(prog, "row_r");
++	shader->row_g = glGetUniformLocation(prog, "row_g");
++	shader->row_b = glGetUniformLocation(prog, "row_b");
++	shader->invert = glGetUniformLocation(prog, "invert");
++	return true;
++}
+diff --git a/render/fx_renderer/shaders/meson.build b/render/fx_renderer/shaders/meson.build
+index 1bafd4f..d42f836 100644
+--- a/render/fx_renderer/shaders/meson.build
++++ b/render/fx_renderer/shaders/meson.build
+@@ -14,6 +14,7 @@ shaders = [
+ 	'blur1.frag',
+ 	'blur2.frag',
+ 	'blur_effects.frag',
++	'sekai_color_filter.frag',
+ ]
+ 
+ foreach name : shaders
+diff --git a/render/fx_renderer/shaders/sekai_color_filter.frag b/render/fx_renderer/shaders/sekai_color_filter.frag
+new file mode 100644
+index 0000000..b982024
+--- /dev/null
++++ b/render/fx_renderer/shaders/sekai_color_filter.frag
+@@ -0,0 +1,18 @@
++// SekaiOS: 접근성 색 필터 — 다 그린 화면에 색 행렬 하나(+반전)를 건다.
++//   회색조·반전·회색조 반전·적색맹·녹색맹·청색맹 보정이 모두 out = clamp(M · (반전? 1−c : c)) 꼴이다
++//   (보정 셰이더의 LMS 계산은 모두 선형이라 행렬 하나로 접힌다 — 원래 셰이더와 오차 1e−15)
++precision highp float;
++
++varying vec2 v_texcoord;
++uniform sampler2D tex;
++
++uniform vec3 row_r;
++uniform vec3 row_g;
++uniform vec3 row_b;
++uniform float invert;
++
++void main() {
++	vec4 c = texture2D(tex, v_texcoord);
++	vec3 v = invert > 0.5 ? vec3(1.0) - c.rgb : c.rgb;
++	gl_FragColor = vec4(clamp(vec3(dot(row_r, v), dot(row_g, v), dot(row_b, v)), 0.0, 1.0), c.a);
++}
+diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
+index acb0176..177137a 100644
+--- a/types/scene/wlr_scene.c
++++ b/types/scene/wlr_scene.c
+@@ -2761,6 +2761,25 @@ struct wlr_scene_output *wlr_scene_get_scene_output(struct wlr_scene *scene,
+ 	return scene_output;
+ }
+ 
++void wlr_scene_output_sekai_set_color_filter(struct wlr_scene_output *scene_output,
++		const float *m, bool invert) {
++	bool on = m != NULL;
++	if (!on && !scene_output->sekai_cf_on) {
++		return;
++	}
++	if (on && scene_output->sekai_cf_on && scene_output->sekai_cf_invert == invert
++			&& memcmp(scene_output->sekai_cf_m, m, sizeof(scene_output->sekai_cf_m)) == 0) {
++		return;
++	}
++	scene_output->sekai_cf_on = on;
++	scene_output->sekai_cf_invert = on && invert;
++	if (on) {
++		memcpy(scene_output->sekai_cf_m, m, sizeof(scene_output->sekai_cf_m));
++	}
++	scene_output_damage_whole(scene_output);
++	wlr_output_schedule_frame(scene_output->output);
++}
++
+ void wlr_scene_output_set_position(struct wlr_scene_output *scene_output,
+ 		int lx, int ly) {
+ 	if (scene_output->x == lx && scene_output->y == ly) {
+@@ -3365,6 +3384,11 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
+ 	if (debug_damage == WLR_SCENE_DEBUG_DAMAGE_RERENDER) {
+ 		scene_output_damage_whole(scene_output);
+ 	}
++	// SekaiOS 색 필터: 그릴 때마다 화면 전체를 — 일부만 다시 그리면 흐림이 읽는 둘레가 이미 필터를 건 옛 그림이라
++	//   (반전처럼) 두 번 걸리면 원래 색으로 돌아간 띠가 생긴다
++	if (scene_output->sekai_cf_on && pixman_region32_not_empty(&scene_output->damage_ring.current)) {
++		scene_output_damage_whole(scene_output);
++	}
+ 
+ 	struct timespec now;
+ 	if (debug_damage == WLR_SCENE_DEBUG_DAMAGE_HIGHLIGHT) {
+@@ -3412,7 +3436,8 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
+ 	// - Damage highlight debugging is not enabled
+ 	enum scene_direct_scanout_result scanout_result = SCANOUT_INELIGIBLE;
+ 	if (options->color_transform == NULL && !render_gamma_lut && list_len == 1
+-			&& debug_damage != WLR_SCENE_DEBUG_DAMAGE_HIGHLIGHT) {
++			&& debug_damage != WLR_SCENE_DEBUG_DAMAGE_HIGHLIGHT
++			&& !scene_output->sekai_cf_on) {
+ 		scanout_result = scene_entry_try_direct_scanout(&list_data[0], state, &render_data);
+ 	}
+ 
+@@ -3684,6 +3709,12 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
+ 				fx_pass->buffer, fx_pass->fx_offscreen_buffers->blur_saved_pixels_buffer);
+ 	}
+ 
++	// SekaiOS: 접근성 색 필터 — 다 그린 뒤(소프트웨어 커서 포함) 화면에 건다
++	if (scene_output->sekai_cf_on) {
++		fx_render_pass_sekai_color_filter(fx_pass, &render_data.damage,
++			scene_output->sekai_cf_m, scene_output->sekai_cf_invert);
++	}
++
+ 	pixman_region32_fini(&render_data.damage);
+ 
+ 	if (!wlr_render_pass_submit(render_pass)) {

@@ -68,10 +68,16 @@ def _set(parent, path, value, attrs=None):
 def build_rc(store, src, theme_ok=False):
     """시스템 rc.xml 글 → 사용자 값을 얹은 글 (주석은 그대로). theme_ok: 모드 테마(build_theme)를 만들었다"""
     root = ET.fromstring(src, parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True)))
-    i, a = store.get("input"), store.get("appearance")
+    i, a, x = store.get("input"), store.get("appearance"), store.get("a11y")
     kb = _child(root, "keyboard")
     _set(kb, "repeatRate", int(i.get("repeat_rate", 25)))
     _set(kb, "repeatDelay", int(i.get("repeat_delay", 600)))
+    # 접근성 키 (설정 › 접근성 › 키보드) — 고정 키 · 필터 키(반복 입력 무시·누르고 있어야 입력, ms) · Shift 다섯 번 같은 단축키
+    filt = bool(x.get("filter_keys"))
+    _set(kb, "sekaiStickyKeys", _yes(x.get("sticky_keys")))
+    _set(kb, "sekaiBounceKeys", int(x.get("bounce_ms") or 0) if filt else 0)
+    _set(kb, "sekaiSlowKeys", int(x.get("slow_ms") or 0) if filt else 0)
+    _set(kb, "sekaiA11yShortcuts", _yes(x.get("a11y_shortcuts", True)))
     try:
         from . import keybinds
         keybinds.labwc_apply(kb, store.get("keybinds"))     # 단축키는 hyprland.conf 목록 하나에서 (설정 › 단축키 반영)
@@ -90,6 +96,10 @@ def build_rc(store, src, theme_ok=False):
     # 그래픽 가속 없이 CPU 로 그리는 중이면(hw-env.sh 가 SEKAI_SOFTWARE_RENDER=1) 흐림·그림자·애니메이션을 끈다 (WorldLink 와 같게)
     soft = bool(os.environ.get("SEKAI_SOFTWARE_RENDER"))
     _set(root, "core/sekaiAnimations", _yes(a.get("animations", True) and not soft))  # 애니메이션 효과 — 다시 읽으면 바로
+    # 색 필터 (설정 › 접근성 · Win+Ctrl+C) — 이름 하나, 끄면 none (labwc 0031 + SceneFX 0015, WorldLink screen_shader 와 같은 결과)
+    from .store import COLOR_FILTERS
+    kind = x.get("color_filter_kind")
+    _set(root, "core/sekaiColorFilter", kind if x.get("color_filter") and kind in COLOR_FILTERS else "none")
     # 화면 가장자리 여백 (설정 › 개인 설정) — 최대화·가장자리로 옮기기에서 화면 끝과 띄우는 거리 (WorldLink gaps_out)
     _set(root, "core/gap", max(0, int(a.get("gaps_out", 0) or 0)))
     # 데스크톱 개수·이름 — 설정 › 멀티태스킹 · Win+Ctrl+D/F4 · 작업 보기 (sekaishell/desktops.py 가 저장)
