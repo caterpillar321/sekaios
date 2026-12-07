@@ -540,7 +540,7 @@ def build(store, about):
     if shutil.which("labwc") and os.path.isdir("/usr/share/sekai/labwc"):
         s = p.section()
         row(s, "다음 로그인에 쓸 합성기", "WorldLink 가 뜨지 못하면 레거시로 다시 띄웁니다 — 바꾸면 다시 로그인할 때부터",
-            icon=["preferences-desktop-display", "video-display"],
+            icon=["preferences-system-windows", "wayland", "preferences-desktop-effects", "video-display"],
             control=combo([("worldlink", "WorldLink (기본)"), ("worldlink-legacy", "WorldLink 레거시 (Hyprland 기반)")],
                           about._chosen_compositor(), about._choose_compositor))
 
