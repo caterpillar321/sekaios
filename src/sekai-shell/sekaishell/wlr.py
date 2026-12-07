@@ -533,6 +533,7 @@ class WlrHypr:
                 pw, ph = w * sc, h * sc
             res.append({"id": i, "name": name, "description": (r or {}).get("description") or name, "x": x, "y": y,
                         "refreshRate": float((r or {}).get("refreshRate") or 60.0),
+                        "make": (r or {}).get("make") or "", "model": (r or {}).get("model") or "",
                         "width": pw, "height": ph, "scale": float(sc), "transform": 0, "focused": i == focus,
                         "activeWorkspace": {"id": a, "name": str(a)},
                         "reserved": [ux - x, uy - y, (x + w) - (ux + uw), (y + h) - (uy + uh)]})

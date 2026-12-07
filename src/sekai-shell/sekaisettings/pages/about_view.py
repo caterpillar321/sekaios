@@ -105,6 +105,28 @@ def gpus():
     return names
 
 
+# 모니터 EDID 제조사 → 흔히 부르는 이름 (EDID 는 회사 정식 이름이나 PNP 코드 이름을 준다)
+MONITOR_MAKERS = {"microstep": "MSI", "hp inc.": "HP", "hewlett packard": "HP", "samsung electric company": "Samsung",
+                  "lg electronics": "LG", "goldstar company ltd": "LG", "dell inc.": "Dell", "ancor communications inc": "ASUS",
+                  "asustek computer inc": "ASUS", "acer technologies": "Acer", "lenovo group limited": "Lenovo",
+                  "beijing oriental electronics": "BOE", "boe": "BOE", "au optronics": "AUO", "sharp corporation": "Sharp",
+                  "chimei innolux corporation": "Innolux", "gigabyte technology co., ltd.": "GIGABYTE",
+                  "benq corporation": "BenQ", "viewsonic corporation": "ViewSonic", "philips consumer electronics company": "Philips"}
+
+
+def _monitor_name(m):
+    make, model = (m.get("make") or "").strip(), (m.get("model") or "").strip()
+    if not make and not model:
+        return m.get("description") or m.get("name") or ""
+    short = MONITOR_MAKERS.get(make.lower(), make)
+    if model.lower().startswith(short.lower()):
+        short = ""
+    # 노트북 패널은 모델이 0x0BC7 같은 번호뿐 — "BOE 패널" 로
+    if re.fullmatch(r"0x[0-9A-Fa-f]{4}", model):
+        return f"{short} 내장 화면".strip()
+    return f"{short} {model}".strip()
+
+
 def displays():
     """[(이름, '2560 × 1600 · 144Hz · 160%')]"""
     tool = shutil.which("sekai-hyprctl") or shutil.which("hyprctl")
@@ -118,7 +140,7 @@ def displays():
     for m in mons:
         sc = float(m.get("scale") or 1)
         txt = f"{m.get('width')} × {m.get('height')} · {round(float(m.get('refreshRate') or 60))}Hz · {round(sc * 100)}%"
-        out.append((m.get("description") or m.get("name") or "", txt))
+        out.append((_monitor_name(m), txt))
     return out
 
 
@@ -147,6 +169,60 @@ def root_disk_model():
     while len(words) > 2 and re.search(r"[-_].*\d|^\w{7,}\d", words[-1]):
         words.pop()
     return " ".join(words)
+
+
+def _dec_size(b):
+    """제조사 표기처럼 10진 (1 TB · 500 GB · 256 GB)"""
+    for unit, n in (("TB", 10 ** 12), ("GB", 10 ** 9)):
+        if b >= n * 0.95:
+            v = b / n
+            return f"{v:.0f} {unit}" if v >= 10 or abs(v - round(v)) < 0.05 else f"{v:.1f} {unit}"
+    return f"{b // 10 ** 6} MB"
+
+
+def drives():
+    """디스크마다 {model, kind, size, sys, letter, used, total} — 내장 먼저, USB 뒤로. 루프·zram·광학 드라이브는 뺀다"""
+    try:
+        data = json.loads(_run(["lsblk", "-J", "-b", "-o",
+                                "NAME,MODEL,SIZE,TYPE,TRAN,ROTA,RM,MOUNTPOINTS,FSUSED,FSSIZE"]) or "{}")
+    except ValueError:
+        return []
+    out = []
+    for d in data.get("blockdevices") or []:
+        if d.get("type") != "disk" or not int(d.get("size") or 0) or d.get("name", "").startswith(("zram", "loop")):
+            continue
+        model = (d.get("model") or "").strip()
+        tran = d.get("tran") or ""
+        ssd = "ssd" in model.lower() or "nvme" in (tran or "") or not d.get("rota")
+        if tran == "nvme":
+            kind = "NVMe SSD"
+        elif tran == "usb":
+            kind = "USB " + ("SSD" if "ssd" in model.lower() else ("HDD" if d.get("rota") and "ssd" not in model.lower()
+                                                                    else "저장 장치"))
+        else:
+            kind = "SATA SSD" if ssd else "하드 디스크"
+        if not model or model.lower() in ("generic", "usb", "mass storage"):
+            model = "USB 저장 장치" if tran == "usb" else "디스크"
+        used = total = 0
+        mounts, sysd, letter = [], False, ""
+        for c in [d] + list(d.get("children") or []):
+            mps = [m for m in (c.get("mountpoints") or []) if m]
+            if not mps:
+                continue
+            mounts += mps
+            if c.get("fssize"):
+                used += int(c.get("fsused") or 0)
+                total += int(c.get("fssize") or 0)
+            for m in mps:
+                if m == "/":
+                    sysd = True
+                mm = re.fullmatch(r"/mnt/([a-z])", m)
+                if mm:
+                    letter = mm.group(1).upper() + ":"
+        out.append({"model": model, "kind": kind, "size": int(d["size"]), "sys": sysd, "letter": letter,
+                    "used": used, "total": total, "usb": tran == "usb", "mounted": bool(mounts)})
+    out.sort(key=lambda x: (not x["sys"], x["usb"], -x["size"]))
+    return out
 
 
 def shell_version():
@@ -494,12 +570,17 @@ def build(store, about):
     for i, (dn, dt) in enumerate(disp[:3]):
         _spec(grid, "orange", "화면" if len(disp) == 1 else f"화면 {i + 1}", dt, dn or None)
         lines.append(f"화면\t{dt} {dn}".rstrip())
-    if du:
-        dm = root_disk_model()
-        _spec(grid, "cyan", "저장소", f"{human_bytes(du.used)} / {human_bytes(du.total)}",
-              f"남은 공간 {human_bytes(du.free)} · {dm}" if dm else f"남은 공간 {human_bytes(du.free)}",
+    # 내장 디스크만 — USB 로 붙인 외장(DAS·외장 SSD)은 꽂았다 빼는 것이라 PC 사양이 아니다 (사용자: "das 의 디스크도
+    #   보여주는거 맞음?"). 외장은 나중에 저장소 설정에서
+    drv = [x for x in drives() if not x["usb"]]
+    if drv:
+        tot = sum(x["size"] for x in drv)
+        _spec(grid, "cyan", "저장소", f"내장 드라이브 {len(drv)}개 · 모두 {_dec_size(tot)}",
+              f"시스템 {human_bytes(du.used)} / {human_bytes(du.total)} 사용" if du else None,
+              frac=du.used / du.total if du and du.total else None)
+    elif du:
+        _spec(grid, "cyan", "저장소", f"{human_bytes(du.used)} / {human_bytes(du.total)}", f"남은 공간 {human_bytes(du.free)}",
               frac=du.used / du.total if du.total else None)
-        lines.append(f"저장소\t{human_bytes(du.used)} / {human_bytes(du.total)} {dm}".rstrip())
     if bat:
         st = {"charging": "충전 중", "discharging": "배터리 사용 중", "full": "가득 참", "plugged": "전원 연결됨"}.get(
             bat.get("state"), "")
@@ -507,6 +588,28 @@ def build(store, about):
         _spec(grid, "yellow", "배터리", f"{bat['pct']}%", sub or None, frac=bat["pct"] / 100)
         lines.append(f"배터리\t{bat['pct']}%" + (f" (건강도 {health}%)" if health else ""))
     p.add_widget(card)
+
+    # ── 드라이브 — 디스크마다 (윈도우 C:·D: 처럼 문자가 있으면 같이, 연결 안 된 디스크도) ──
+    if drv:
+        dl = []
+        card, grid = _card("드라이브", lambda: "\n".join(dl))
+        for x in drv:
+            tags = [x["kind"], _dec_size(x["size"])]
+            if x["sys"]:
+                tags.append("SekaiOS 시스템")
+            if x["letter"]:
+                tags.append(x["letter"])
+            if x["total"]:
+                sub = " · ".join(tags) + f"\n{human_bytes(x['used'])} / {human_bytes(x['total'])} 사용"
+                frac = x["used"] / x["total"]
+            else:
+                sub = " · ".join(tags) + ("\n연결 안 됨" if not x["mounted"] else "")
+                frac = None
+            _spec(grid, "cyan", x["letter"] or ("시스템" if x["sys"] else "드라이브"), x["model"], sub, frac=frac)
+            dl.append(f"{x['model']}\t{' · '.join(tags)}" + (f" · {human_bytes(x['used'])}/{human_bytes(x['total'])}"
+                                                           if x["total"] else ""))
+        lines += [f"드라이브\t{d}" for d in dl]
+        p.add_widget(card)
 
     # ── SekaiOS ──
     olines = []
