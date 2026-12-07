@@ -11,10 +11,10 @@ from . import remote
 SETTLE_SECS = 1.5                          # 정리 직후의 닫힘 애니메이션 등은 빼고
 IDLE_SECS = 3
 BUSY_PCT = 5.0
-BUSY_PCT_OF = {"worldlink": 15.0, "labwc": 15.0}          # VM 은 CPU 로 그려서 합성기가 쉴 때도 3% 안팎
+BUSY_PCT_OF = {"worldlink": 15.0, "worldlink-legac": 15.0, "labwc": 15.0}          # VM 은 CPU 로 그려서 합성기가 쉴 때도 3% 안팎
 JUMP_MB = 30
 GROW_MB = 20                               # 끝 − 처음이 이만큼 넘으면 보고서에 누수 후보로
-SHELL = ("sekai-panel", "sekai-desk", "sekai-idle", "worldlink", "labwc", "polkit-agent", "nm-agent", "automount", "a11yd")
+SHELL = ("sekai-panel", "sekai-desk", "sekai-idle", "worldlink", "worldlink-legac", "labwc", "polkit-agent", "nm-agent", "automount", "a11yd")
 
 SAMPLE = r'''
 import json, os, time

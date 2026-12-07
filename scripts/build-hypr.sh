@@ -100,6 +100,17 @@ RC=$?
 set -e
 
 echo
+# WorldLink Legacy (2026-12-07): 이름 worldlink 는 labwc 포크가 쓴다 — Hyprland 포크는 다시 묶어 worldlink-legacy 로.
+#   LEGACY_REV=sekaiNN 을 주면 빌드한 worldlink·hyprbars·hyprexpo 를 그 판으로 다시 묶고 옛 이름 결과물은 지운다
+if [ $RC -eq 0 ]; then
+    if [ -n "${LEGACY_REV:-}" ]; then
+        "$SELF/hypr/repack-legacy.sh" "$PKGDIR" "$LEGACY_REV" || RC=$?
+        [ $RC -eq 0 ] && find "$PKGDIR" -maxdepth 1 \( -name 'worldlink_0.50.1-*.deb' -o -name 'hyprbars_*.deb' -o -name 'hyprexpo_*.deb' \
+            -o -name 'hyprland_*.deb' -o -name 'sekaicomp_*.deb' \) ! -name "*${LEGACY_REV}_*" -newer "$SELF/hypr/build-inner.sh" -delete
+    else
+        echo "  ! LEGACY_REV 가 없다 — worldlink(옛 이름) 그대로 남는다. 게시하려면 LEGACY_REV=sekaiNN 으로 다시 묶을 것"
+    fi
+fi
 if [ $RC -eq 0 ]; then
     say "성공 — 생성된 패키지:"
     ls -lh "$PKGDIR"/*.deb 2>/dev/null | awk '{printf "    %-10s %s\n", $5, $9}'

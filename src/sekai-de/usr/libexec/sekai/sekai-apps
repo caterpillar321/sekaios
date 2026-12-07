@@ -52,7 +52,7 @@ APT_OPTS = ["-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--fo
 WORK = "/var/cache/sekai-apps"
 
 # 이것들을 지우게 되면 설치·제거하지 않는다 (sekai-update 와 같은 목록)
-PROTECTED = re.compile(r"^(sekai-|sekaios-|worldlink|sekaicomp|hyprland|hyprbars|hyprexpo|greetd|linux-image-amd64$|shim-signed|"
+PROTECTED = re.compile(r"^(sekai-|sekaios-|worldlink|labwc$|libscenefx|sekaicomp|hyprland|hyprbars|hyprexpo|greetd|linux-image-amd64$|shim-signed|"
                        r"grub-efi-amd64-signed|systemd$|network-manager$)")
 # 끝이 - 면 apt 가 "설치"를 제거 지시로 읽는다 (firefox- = firefox 지우기) — 끝의 - 는 받지 않는다.
 #   끝의 + 는 g++ 같은 진짜 이름이 있어 받되, 그 이름의 패키지가 정확히 있을 때만 (exact_pkg)

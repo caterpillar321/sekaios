@@ -43,13 +43,14 @@ release_splash() {
     done
 }
 
-# 합성기 — 세션과 같게 /etc/sekai/compositor (worldlink 라고 적혀 있으면 WorldLink, 아니면 labwc — 깔려 있으면).
-#   로그인 화면엔 사용자 설정이 없다
-COMPOSITOR=worldlink
-if [ "$(head -n1 /etc/sekai/compositor 2>/dev/null)" != worldlink ] && command -v labwc >/dev/null 2>&1 \
+# 합성기 — 세션과 같게 /etc/sekai/compositor (worldlink-legacy 라고 적혀 있으면 WorldLink 레거시(Hyprland 포크),
+#   아니면 WorldLink(labwc 포크 — 깔려 있으면)). 로그인 화면엔 사용자 설정이 없다. 안에서는 labwc · legacy
+COMPOSITOR=legacy
+if [ "$(head -n1 /etc/sekai/compositor 2>/dev/null)" != worldlink-legacy ] && command -v labwc >/dev/null 2>&1 \
         && [ -d /usr/share/sekai/greeter-labwc ]; then
     COMPOSITOR=labwc
 fi
+LEGACY_BIN=$(command -v worldlink-legacy || command -v Hyprland || echo worldlink-legacy)
 # labwc: 설정을 실행 폴더에 복사해서 띄운다 — 로그인 화면이 사용자마다 자판을 바꿀 때 environment 를 고쳐 다시
 #   읽게 한다 (SEKAI_LABWC_CONF, sekai-greeter 의 apply_keyboard)
 run_comp() {
@@ -61,7 +62,7 @@ run_comp() {
         else WLR_DRM_DEVICES="${AQ_DRM_DEVICES:-}"; fi
         if [ -n "$WLR_DRM_DEVICES" ]; then WLR_DRM_DEVICES="$WLR_DRM_DEVICES" labwc -C "$d"; else labwc -C "$d"; fi
     else
-        worldlink -c "$1"
+        "$LEGACY_BIN" -c "$1"
     fi
 }
 run_greeter() {
@@ -74,9 +75,9 @@ run_greeter() {
     run_comp "$1" >/dev/null 2>&1
     rc=$?
     [ -e "$DONE" ] && { rm -f "$DONE"; exit 0; }
-    # labwc 가 바로 죽었으면 — WorldLink 로 한 번 더
+    # WorldLink 가 바로 죽었으면 — WorldLink 레거시로 한 번 더
     if [ $rc -ne 0 ] && [ $(( $(date +%s) - started )) -lt 10 ] && [ "$COMPOSITOR" = labwc ]; then
-        COMPOSITOR=worldlink
+        COMPOSITOR=legacy
         started=$(date +%s)
         run_comp "$1" >/dev/null 2>&1
         rc=$?

@@ -14,7 +14,7 @@ SESSION_ENV = ('U=$(id -u); export XDG_RUNTIME_DIR=/run/user/$U DISPLAY=:0 '
                'DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$U/bus; '
                'W=$(ls -t /run/user/$U 2>/dev/null | grep -E "^wayland-[0-9]+$" | head -1); '
                'export WAYLAND_DISPLAY=${W:-wayland-1}; '
-               'if pgrep -u $U -x worldlink >/dev/null; then '
+               'if pgrep -u $U -x "worldlink|worldlink-legac" >/dev/null; then '   # 레거시(Hyprland 포크) — comm 은 15자에서 잘린다
                'export HYPRLAND_INSTANCE_SIGNATURE=$(ls -t /run/user/$U/hypr 2>/dev/null | head -1); '
                'else unset HYPRLAND_INSTANCE_SIGNATURE; fi')
 

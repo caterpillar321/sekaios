@@ -242,6 +242,19 @@ if [ "$1" = "configure" ] && command -v pam-auth-update >/dev/null; then
     pam-auth-update --package
 fi
 if [ "$1" = "configure" ]; then
+    # WorldLink 이름 바꾸기 (2026-12-07) — 그 전엔 합성기 고르기 값 "worldlink" 가 Hyprland 포크(지금의 WorldLink 레거시),
+    #   "labwc" 가 지금의 WorldLink 였다. 한 번만, 예전에 Hyprland 를 고른 곳을 worldlink-legacy 로 옮겨 고른 것을 지킨다
+    #   (그 뒤로 "worldlink" 는 labwc 포크). 표시 파일이 있으면 다시 하지 않는다
+    if [ ! -e /var/lib/sekai/compositor-renamed ]; then
+        for f in /etc/sekai/compositor /home/*/.config/sekai/compositor /root/.config/sekai/compositor; do
+            [ -f "$f" ] || continue
+            case "$(head -n1 "$f" 2>/dev/null)" in
+                worldlink) sed -i '1s/^worldlink$/worldlink-legacy/' "$f" ;;
+                labwc) sed -i '1s/^labwc$/worldlink/' "$f" ;;
+            esac
+        done
+        mkdir -p /var/lib/sekai && : > /var/lib/sekai/compositor-renamed
+    fi
     # 그래픽 로그인 화면으로 부팅한다 (greetd = display-manager)
     [ -d /run/systemd/system ] && systemctl daemon-reload >/dev/null 2>&1 || true
     systemctl enable greetd.service >/dev/null 2>&1 || true
@@ -387,7 +400,7 @@ Maintainer: SekaiOS <sekai@localhost>
 Section: x11
 Priority: optional
 Depends: sekai-shell (= ${FULL}),
- worldlink (>= 0.50.1-sekai48), hyprbars (>= 0.50.0-sekai45), hyprexpo (>= 0.50.0-sekai33), xwayland,
+ worldlink-legacy (>= 0.50.1-sekai71), hyprbars (>= 0.50.0-sekai71), hyprexpo (>= 0.50.0-sekai71), xwayland,
  xdg-desktop-portal, xdg-desktop-portal-gtk, xdg-desktop-portal-wlr,
  swaybg, swayidle, swaylock, grim, slurp, wf-recorder, wl-clipboard, cliphist, libnotify-bin,
  brightnessctl, playerctl, wtype, pkexec,

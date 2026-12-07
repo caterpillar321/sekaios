@@ -16,7 +16,7 @@ SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 P="$(cd "$SELF/../.." && pwd)"
 PKGDIR="$P/packages"
 BUILDER="${BUILDER:-sekai-main}"
-META_VER="0.1.1-sekai1"
+META_VER="0.1.2-sekai1"   # 0.1.2: labwc → worldlink (WorldLink, 2026-12-07)
 BPO="libwayland-client0 libwayland-server0 libwayland-cursor0 libwayland-egl1 libxkbcommon0 libxkbcommon-x11-0 libxkbregistry0 libxml2-16"
 
 say() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
@@ -36,8 +36,10 @@ done
 sed 's/^/    /' /tmp/labwc-bpo.list
 
 say "메타 패키지 sekai-labwc $META_VER"
-LABWC_VER=$(sed -n 's/^labwc_\(.*\)_amd64\.deb$/\1/p' /tmp/labwc-pack.list | sort -V | tail -1)
-[ -n "$LABWC_VER" ] || { echo "E: labwc 패키지가 없다"; exit 1; }
+# WorldLink(labwc 포크)는 꾸러미 이름 worldlink, 판에 에포크 1: (파일 이름엔 안 들어간다)
+LABWC_VER=$(sed -n 's/^worldlink_\(.*\)_amd64\.deb$/\1/p' /tmp/labwc-pack.list | sort -V | tail -1)
+[ -n "$LABWC_VER" ] || { echo "E: worldlink(labwc 포크) 패키지가 없다"; exit 1; }
+LABWC_VER="1:$LABWC_VER"
 ST=$(mktemp -d)
 trap 'rm -rf "$ST"' EXIT
 mkdir -p "$ST/DEBIAN" "$ST/usr/share/doc/sekai-labwc"
@@ -48,17 +50,18 @@ Architecture: all
 Maintainer: SekaiOS <sekai@localhost>
 Section: x11
 Priority: optional
-Depends: labwc (>= $LABWC_VER), wlr-randr, wlopm, python3-pywayland, python3-cffi-backend, sekai-winshot (>= 0.2.0), sekai-de (>= 0.2.0+20261206.0930)
-Description: SekaiOS labwc session (new compositor, opt-in)
- Pulls in the labwc compositor with SekaiOS patches (SceneFX effects,
- animations, the sekai-shell protocol) and the tools the SekaiOS shell
- uses on it. Installing it does not switch the compositor: choose labwc
- in Settings, or write "labwc" to ~/.config/sekai/compositor (per user)
- or /etc/sekai/compositor (system wide, also the login screen).
+Depends: worldlink (>= $LABWC_VER), wlr-randr, wlopm, python3-pywayland, python3-cffi-backend, sekai-winshot (>= 0.2.0), sekai-de (>= 0.2.0+20261206.0930)
+Description: SekaiOS WorldLink session (the default compositor)
+ Pulls in WorldLink, the SekaiOS fork of the labwc compositor (SceneFX
+ effects, animations, accessibility, the sekai-shell protocol), and the
+ tools the SekaiOS shell uses on it. WorldLink is the default; WorldLink
+ Legacy (the earlier Hyprland fork) can be chosen in Settings, or by
+ writing "worldlink-legacy" to ~/.config/sekai/compositor (per user) or
+ /etc/sekai/compositor (system wide, also the login screen).
 EOF
 cat > "$ST/usr/share/doc/sekai-labwc/copyright" <<'EOF'
 sekai-labwc — metapackage, part of SekaiOS (no files of its own besides this one).
-labwc (GPL-2.0), wlroots (MIT) and SceneFX (MIT) are packaged separately with their own copyright files.
+WorldLink (worldlink, a labwc fork — GPL-2.0), wlroots (MIT) and SceneFX (MIT) are packaged separately with their own copyright files.
 EOF
 dpkg-deb --root-owner-group -b "$ST" "$PKGDIR/sekai-labwc_${META_VER}_all.deb" >/dev/null
 say "끝 — 이제 scripts/build-repo.sh && scripts/publish-repo.sh"

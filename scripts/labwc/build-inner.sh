@@ -68,6 +68,33 @@ prepare() {
             local rt; rt=$(dpkg-query -W -f='${Version}' libscenefx-0.5 2>/dev/null)
             [ -n "$rt" ] || die "SceneFX 실행 패키지가 안 깔림"
             sed -i "0,/^Depends:/s//Depends: libscenefx-0.5 (>= $rt),/" debian/control
+            # WorldLink (2026-12-07): 우리 labwc 포크의 이름 — 꾸러미 worldlink(에포크 1: — 옛 worldlink 는 Hyprland 포크
+            #   0.50.1 이라 그보다 높아야 한다), /usr/bin/worldlink 는 labwc 로 잇는 링크(실행 파일·LABWC_PID·설정 폴더는
+            #   labwc 그대로). labwc 는 worldlink 를 요구하는 빈 전환 꾸러미 (지우지 않고 넘어오게 — Conflicts 금지).
+            #   소스: https://github.com/caterpillar321/worldlink (sekai 브랜치 = 0.20.3 + patches/ 하나당 커밋)
+            sed -i 's/^Package: labwc$/Package: worldlink/' debian/control
+            sed -i "0,/^Depends:/s//Provides: labwc\nReplaces: labwc (<< 1:0)\nBreaks: labwc (<< 1:0)\nDepends:/" debian/control
+            sed -i '0,/^Description: .*/s//Description: WorldLink - the Wayland compositor of SekaiOS (a fork of labwc)/' debian/control
+            cat >> debian/control <<'CTRL'
+
+Package: labwc
+Architecture: all
+Section: oldlibs
+Depends: worldlink (>= ${binary:Version}), ${misc:Depends}
+Description: transitional package - labwc is now worldlink (WorldLink)
+ SekaiOS renamed its labwc fork to WorldLink. This empty package only
+ moves installed systems over to worldlink; it can be removed.
+CTRL
+            # 꾸러미가 둘이 되면 dh 가 debian/tmp 에 깐다 — 예전처럼 본체 꾸러미 폴더에 바로
+            printf '\noverride_dh_auto_install:\n\tdh_auto_install --destdir=debian/worldlink\n' >> debian/rules
+            local f
+            for f in debian/labwc.*; do
+                [ -e "$f" ] || continue
+                case "$f" in *.substvars|*.debhelper*) rm -f "$f"; continue ;; esac
+                mv "$f" "debian/worldlink.${f#debian/labwc.}"
+            done
+            [ -d debian/labwc ] && rm -rf debian/labwc
+            echo "usr/bin/labwc usr/bin/worldlink" > debian/worldlink.links
             ;;
     esac
 }
@@ -86,6 +113,7 @@ build_src() {
     cd "$dir"
     prepare "$src"
     newver="${ver}${BPO_SUFFIX}"
+    [ "$src" = labwc ] && newver="1:${newver}"       # WorldLink — 옛 worldlink(Hyprland 포크 0.50.1)보다 높게
     dch -b -v "$newver" -D trixie-backports --force-distribution "SekaiOS: 데비안 13 용 다시 빌드 (labwc 시제품)" >/dev/null 2>&1 \
         || die "dch 실패: $src"
 

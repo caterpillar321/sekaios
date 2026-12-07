@@ -281,7 +281,7 @@ def wait_rebooted(q, old_boot, timeout=600):
 
 
 def versions():
-    r = remote.run("dpkg-query -W -f='${Package} ${Version}\\n' sekai-de sekai-shell sekaios-base worldlink 2>/dev/null",
+    r = remote.run("dpkg-query -W -f='${Package} ${Version}\\n' sekai-de sekai-shell sekaios-base worldlink worldlink-legacy 2>/dev/null",
                    session=False)
     return dict(l.split(" ", 1) for l in r.out.splitlines() if " " in l)
 

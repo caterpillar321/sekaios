@@ -7,7 +7,7 @@ OUT=/build/deb
 # WorldLink(처음 이름 SekaiCompose) — Hyprland v0.50.1 에서 갈라진 SekaiOS 의 합성기 (hyprbars 포함).
 #   예전엔 여기서 원본에 patch-*.py 를 적용했다. 이제 그 고친 것들은 포크의 커밋이다 (git log v0.50.1..sekai).
 #   재현할 수 있게 커밋을 고정한다 — 합성기를 고치면 포크에 커밋·푸시하고 여기 REF 와 rev_for 를 올린다.
-SEKAICOMP_URL="https://github.com/caterpillar321/worldlink.git"
+SEKAICOMP_URL="https://github.com/caterpillar321/worldlink-legacy.git"   # 2026-12-07 이름 바꿈 (worldlink 는 이제 labwc 포크)
 SEKAICOMP_REF="91b99b902e5c0b7110b50c7d0795a67d73b9e3db"
 MAINT="SekaiOS <sekai@localhost>"
 REV="sekai2"
@@ -72,6 +72,9 @@ REV="sekai2"
 #      sekai33: 정리 — 장식 규약은 앱이 고른 대로, clients 의 sekaiTop(장식 높이), plugin = 을 장식 배치기 뒤에 로드, 끌기 이벤트 한 곳(sekaidrag) — 스냅 영역은 셸이, 최소화를 창의 상태로(sekaiminimize) (포크 0d5899b) — hyprbars sekai30 · hyprexpo sekai18
 #      sekai34: 최대화를 창의 상태로(sekaimaximize·sekaiMaximized) — 작업 공간 전체 화면을 쓰지 않는다, 모서리·테두리 없이,
 #               X11 최대화 상태, 제목줄 복원 단추, 세 손가락 제스처(sekaigesture), 끌어 복원은 누른 자리 기준, 닫은 데스크톱의 상주 풀기 (포크 91bb326) — hyprbars sekai31 · hyprexpo sekai19
+#   ── 2026-12-07: 이름 WorldLink 는 labwc 포크(꾸러미 worldlink, 에포크 1:)로 넘어갔다. 여기서 만든 worldlink·hyprbars·hyprexpo 는
+#      빌드가 끝나면 scripts/hypr/repack-legacy.sh 가 worldlink-legacy(실행 파일 worldlink-legacy)로 다시 묶는다
+#      (build-hypr.sh 에 LEGACY_REV=sekaiNN — 게시할 판). 저장소는 caterpillar321/worldlink-legacy.
 #   ── 2026-10-04: WorldLink 기능 동결 (sekai34) — 1차 마일스톤까지 새 기능 없이 버그 수정·보안 백포트만
 #      sekai35: 레이어 창의 부분 표면도 damage — 시작 메뉴 안 GTK3 팝오버(전원 메뉴) 강조가 조각으로만 보이던 것 (포크 46e5384) — hyprbars sekai32 · hyprexpo sekai20
 #      sekai36: 사용자에게 보이는 글의 "Hyprland" 를 WorldLink 로 — 설정 오류 막대·알림·충돌 보고서·X11 창 관리자 이름 (포크 d69fd76) — hyprbars sekai33 · hyprexpo sekai21

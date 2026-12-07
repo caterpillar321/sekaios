@@ -96,12 +96,18 @@ s = Store(); s.write_hypr_fragment(); theme.apply_system(theme.mode_of(s.get("ap
 #   (NVIDIA 에선 정상 종료도 오류 코드를 낸다). 단 신호로 죽었으면(충돌 — 128 이상) 표시가 있어도 고장이다:
 #   exec-once 는 첫 화면을 내보내기 전에 돌아서, 첫 화면을 그리다 죽어도 표시는 남는다 (Z97, 2026-12-05)
 UP="${XDG_RUNTIME_DIR:-/tmp}/sekai-session.up"
-# 합성기 고르기 — ~/.config/sekai/compositor (없으면 /etc/sekai/compositor) 의 첫 줄. 기본은 labwc (2026-12-07 부터 —
-#   깔려 있으면). worldlink 라고 적으면 WorldLink. labwc 가 바로 죽으면 아래에서 WorldLink 로 다시 띄운다
-#   labwc: SekaiOS 의 labwc 포크(설정 /usr/share/sekai/labwc, 사용자 덮어쓰기 ~/.config/sekai/labwc). docs/design/labwc-prototype.md
+# 합성기 고르기 — ~/.config/sekai/compositor (없으면 /etc/sekai/compositor) 의 첫 줄.
+#   기본은 WorldLink — SekaiOS 의 labwc 포크(꾸러미 worldlink, 실행 파일 labwc, 설정 /usr/share/sekai/labwc,
+#   사용자 덮어쓰기 ~/.config/sekai/labwc). worldlink-legacy 라고 적으면 WorldLink 레거시(Hyprland 포크).
+#   WorldLink 가 바로 죽으면 아래에서 레거시로 다시 띄운다.
+#   (2026-12-07 이름 바꿈 — 그 전에는 "worldlink" 가 Hyprland 포크, "labwc" 가 지금의 WorldLink 였다.
+#    꾸러미 postinst 가 예전 "worldlink" 를 한 번 worldlink-legacy 로 옮겨 고른 합성기를 지킨다)
+#   안에서는 labwc(= WorldLink) · legacy(= WorldLink 레거시) 로 부른다
 COMPOSITOR=$(head -n1 "$HOME/.config/sekai/compositor" 2>/dev/null || head -n1 /etc/sekai/compositor 2>/dev/null)
-case "$COMPOSITOR" in worldlink) ;; *) COMPOSITOR=labwc ;; esac
-[ "$COMPOSITOR" = labwc ] && { command -v labwc >/dev/null 2>&1 && [ -d /usr/share/sekai/labwc ] || COMPOSITOR=worldlink; }
+case "$COMPOSITOR" in worldlink-legacy) COMPOSITOR=legacy ;; *) COMPOSITOR=labwc ;; esac
+[ "$COMPOSITOR" = labwc ] && { command -v labwc >/dev/null 2>&1 && [ -d /usr/share/sekai/labwc ] || COMPOSITOR=legacy; }
+# 레거시 실행 파일 — 이름을 바꾸기 전 꾸러미(worldlink 0.50.1)가 남아 있는 업데이트 도중에도 Hyprland 링크는 있다
+LEGACY_BIN=$(command -v worldlink-legacy || command -v Hyprland || echo worldlink-legacy)
 run_labwc() {
     # hw-env.sh 가 고른 그래픽 카드(aquamarine 용 AQ_DRM_DEVICES)를 wlroots 에도 — 모니터가 꽂힌 카드만 있으면 그것을
     if [ -n "${SEKAI_AQ_SAFE:-}" ]; then WLR_DRM_DEVICES="$SEKAI_AQ_SAFE"
@@ -118,7 +124,7 @@ run_wl() {
     if [ "$COMPOSITOR" = labwc ]; then
         run_labwc >"$LOGDIR/session.log" 2>&1
     else
-        worldlink >"$LOGDIR/session.log" 2>&1
+        "$LEGACY_BIN" >"$LOGDIR/session.log" 2>&1
     fi
     rc=$?
 }
@@ -126,12 +132,12 @@ quick_fail() {
     [ $rc -ne 0 ] && [ $(( $(date +%s) - started )) -lt 10 ] && { [ ! -e "$UP" ] || [ $rc -ge 128 ]; }
 }
 run_wl
-# labwc 가 바로 죽었으면 — WorldLink 로 한 번 더 (첫 기록은 따로 남기고, 뜬 뒤 알린다)
+# WorldLink 가 바로 죽었으면 — WorldLink 레거시로 한 번 더 (첫 기록은 따로 남기고, 뜬 뒤 알린다)
 if quick_fail && [ "$COMPOSITOR" = labwc ]; then
     cp -f "$LOGDIR/session.log" "$LOGDIR/session-labwc.log" 2>/dev/null
-    COMPOSITOR=worldlink
-    ( sleep 12; notify-send -a "SekaiOS" -i dialog-warning "새 화면 합성기(labwc)를 띄우지 못했습니다" \
-        "WorldLink 로 시작했습니다. 기록: ~/.local/state/sekai/session-labwc.log" ) >/dev/null 2>&1 &
+    COMPOSITOR=legacy
+    ( sleep 12; notify-send -a "SekaiOS" -i dialog-warning "화면 합성기(WorldLink)를 띄우지 못했습니다" \
+        "WorldLink 레거시로 시작했습니다. 기록: ~/.local/state/sekai/session-labwc.log" ) >/dev/null 2>&1 &
     run_wl
 fi
 # 사용자가 고른 그래픽 카드로 바로 죽었으면 — 자동으로 고른 카드로 한 번 더 (첫 기록은 따로 남기고, 뜬 뒤 알린다)

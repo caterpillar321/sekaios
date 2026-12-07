@@ -3,7 +3,7 @@ from . import remote
 
 PROBE = r'''
 set +e
-comp=$( (pgrep -x worldlink || pgrep -x labwc) >/dev/null && echo 1 || echo 0)
+comp=$( (pgrep -x 'worldlink|worldlink-legac' || pgrep -x labwc) >/dev/null && echo 1 || echo 0)
 panel=$(pgrep -f "/usr/bin/sekai-pane[l]" >/dev/null && echo 1 || echo 0)
 desk=$(pgrep -f "/usr/bin/sekai-des[k]" >/dev/null && echo 1 || echo 0)
 cores=$( (ls ${XDG_CACHE_HOME:-$HOME/.cache}/hyprland/hyprlandCrashReport*.txt 2>/dev/null; command -v coredumpctl >/dev/null && coredumpctl list --no-legend 2>/dev/null) | wc -l)

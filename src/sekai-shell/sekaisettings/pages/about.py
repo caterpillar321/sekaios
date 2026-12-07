@@ -46,46 +46,50 @@ def _cpu():
     return platform.processor() or "알 수 없음"
 
 
-def _compositor():
-    """창을 그리는 합성기 — WorldLink(worldlink 패키지 판, Hyprland 의 포크 — 처음 이름 SekaiCompose), labwc, 또는 기본 화면 모드의 xfwm4"""
+def _pkg_version(pkg):
+    """설치된 꾸러미의 윗판 (에포크·데비안 리비전 뺌) — 1:0.20.3-1~bpo13+sekai63 → 0.20.3"""
     import subprocess
+    try:
+        v = subprocess.run(["dpkg-query", "-W", "-f=${Version}", pkg], capture_output=True, text=True,
+                           timeout=3).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return v.split(":", 1)[-1].split("-")[0] if v else ""
+
+
+def _compositor():
+    """창을 그리는 합성기 — WorldLink(꾸러미 worldlink, labwc 의 포크), WorldLink 레거시(꾸러미 worldlink-legacy,
+    Hyprland 의 포크 — 2026-12-07 까지 이름이 WorldLink), 또는 기본 화면 모드의 xfwm4"""
     if os.environ.get("SEKAI_BASIC") == "1" or os.environ.get("XDG_SESSION_TYPE") == "x11":
         return "xfwm4 (기본 화면 모드)"
     if os.environ.get("LABWC_PID"):
-        try:
-            v = subprocess.run(["dpkg-query", "-W", "-f=${Version}", "labwc"], capture_output=True, text=True,
-                               timeout=3).stdout.strip()
-        except (OSError, subprocess.SubprocessError):
-            v = ""
-        return f"labwc {v.split('-')[0]} (새 합성기)" if v else "labwc (새 합성기)"
-    try:
-        v = subprocess.run(["dpkg-query", "-W", "-f=${Version}", "worldlink"], capture_output=True, text=True,
-                           timeout=3).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        v = ""
-    return f"WorldLink {v.split('-')[0]}" if v else "WorldLink"
+        v = _pkg_version("worldlink") or _pkg_version("labwc")
+        return f"WorldLink {v} (labwc 기반)" if v else "WorldLink (labwc 기반)"
+    v = _pkg_version("worldlink-legacy") or _pkg_version("hyprland")
+    return f"WorldLink 레거시 {v} (Hyprland 기반)" if v else "WorldLink 레거시 (Hyprland 기반)"
 
 
 COMPOSITOR_FILE = os.path.expanduser("~/.config/sekai/compositor")
 
 
 def _chosen_compositor():
-    """다음 로그인에 쓸 합성기 — 사용자 파일, 없으면 시스템 파일(/etc/sekai/compositor), 없으면 labwc (sekai-session 과 같게)"""
+    """다음 로그인에 쓸 합성기 — 사용자 파일, 없으면 시스템 파일(/etc/sekai/compositor), 없으면 WorldLink
+    (sekai-session 과 같게 — worldlink-legacy 만 레거시, 나머지(worldlink·예전 labwc·빈 값)는 WorldLink)"""
     for path in (COMPOSITOR_FILE, "/etc/sekai/compositor"):
         try:
             with open(path, encoding="utf-8") as f:
                 v = f.readline().strip()
-            return "worldlink" if v == "worldlink" else "labwc"
+            return "worldlink-legacy" if v == "worldlink-legacy" else "worldlink"
         except OSError:
             continue
-    return "labwc"
+    return "worldlink"
 
 
 def _choose_compositor(v):
-    """이 사용자의 다음 로그인 합성기 (sekai-session 이 읽는다) — labwc 가 바로 죽으면 세션이 WorldLink 로 다시 띄운다"""
+    """이 사용자의 다음 로그인 합성기 (sekai-session 이 읽는다) — WorldLink 가 바로 죽으면 세션이 레거시로 다시 띄운다"""
     os.makedirs(os.path.dirname(COMPOSITOR_FILE), exist_ok=True)
     with open(COMPOSITOR_FILE, "w", encoding="utf-8") as f:
-        f.write(("labwc" if v == "labwc" else "worldlink") + "\n")
+        f.write(("worldlink-legacy" if v == "worldlink-legacy" else "worldlink") + "\n")
 
 
 def image_build():
@@ -118,10 +122,10 @@ def build_about(store):
     row(s, "데스크톱", control=info("SekaiOS 셸"))
     row(s, "화면 합성기", "창을 화면에 그리는 부품", control=info(_compositor()))
     if shutil.which("labwc") and os.path.isdir("/usr/share/sekai/labwc"):
-        # labwc 를 깐 PC (sekai-labwc) — 다음 로그인에 쓸 합성기를 고른다. 바로 죽으면 세션이 WorldLink 로 다시 띄운다
+        # WorldLink 를 깐 PC (sekai-labwc) — 다음 로그인에 쓸 합성기를 고른다. 바로 죽으면 세션이 레거시로 다시 띄운다
         row(s, "다음 로그인에 쓸 합성기", "바꾸면 로그아웃 후 다시 로그인할 때부터",
-            control=combo([("labwc", "labwc (기본)"), ("worldlink", "WorldLink (예전 합성기)")], _chosen_compositor(),
-                          _choose_compositor))
+            control=combo([("worldlink", "WorldLink (기본)"), ("worldlink-legacy", "WorldLink 레거시 (Hyprland 기반)")],
+                          _chosen_compositor(), _choose_compositor))
 
     s = p.section("하드웨어")
     row(s, "프로세서", icon=["cpu", "computer"], control=info(_cpu()))
