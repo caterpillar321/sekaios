@@ -454,7 +454,9 @@ def _card(title, copy_text=None):
 
 class _Tiles(Gtk.Grid):
     """타일 격자 — 열 너비는 같고, 줄 높이는 그 줄의 타일만큼 (FlowBox 동질은 모든 타일을 가장 큰 것에 맞춰 빈 칸이 컸다).
-    창이 넓으면 한 칸 더 (wide 너비 이상이면 cols + 1)"""
+    창이 넓으면 한 칸 더 (wide 너비 이상이면 cols + 1). 마지막 줄은 남은 폭을 나눠 채운다 — 기기마다 타일 수가 달라
+    (데스크톱 모니터 하나 4개 · 노트북 5개) 마지막 줄에 하나만 덩그러니 남거나 빈칸이 생겼다 (사용자: "짜치지 않나").
+    그래서 격자를 열 수의 두 배로 잘게 나누고, 보통 타일은 두 칸, 마지막 줄 타일은 (2 × 열 수 ÷ 그 줄 타일 수) 칸"""
     def __init__(self, cols, wide=980):
         super().__init__(column_spacing=8, row_spacing=8, column_homogeneous=True)
         self.base, self.cols, self.wide, self.items = cols, cols, wide, []
@@ -463,8 +465,7 @@ class _Tiles(Gtk.Grid):
     def put(self, w):
         w.set_hexpand(True)
         self.items.append(w)
-        n = len(self.items) - 1
-        self.attach(w, n % self.cols, n // self.cols, 1, 1)
+        self._relayout()
 
     def _on_alloc(self, _w, alloc):
         want = self.base + 1 if alloc.width >= self.wide else self.base
@@ -473,10 +474,22 @@ class _Tiles(Gtk.Grid):
             GLib.idle_add(self._relayout)               # 배치 도중에 자식을 옮기지 않게
 
     def _relayout(self):
-        for w in self.items:
+        for w in self.get_children():
             self.remove(w)
-        for n, w in enumerate(self.items):
-            self.attach(w, n % self.cols, n // self.cols, 1, 1)
+        n, c = len(self.items), self.cols
+        full = (n // c) * c if n % c else n             # 꽉 찬 줄까지
+        rest = n - full
+        unit = 2 * c
+        for i, w in enumerate(self.items):
+            if i < full:
+                self.attach(w, (i % c) * 2, i // c, 2, 1)
+            else:
+                k = i - full
+                span = unit // rest
+                left = k * span
+                if k == rest - 1:
+                    span = unit - left                  # 나머지가 나누어떨어지지 않으면 마지막 타일이 끝까지
+                self.attach(w, left, full // c, span, 1)
         return False
 
 
