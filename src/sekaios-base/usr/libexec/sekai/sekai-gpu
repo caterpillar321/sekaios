@@ -102,7 +102,11 @@ NVIDIA_PKGS = ["nvidia-kernel-open-dkms", "nvidia-driver", "firmware-nvidia-gsp"
 #   (590 이후가 이 카드를 모르는 채로 550 을 덮어쓰지 않게)
 LEGACY_PKGS = ["nvidia-kernel-dkms", "nvidia-driver", "nvidia-settings", "nvidia-smi",
                "nvidia-suspend-common",     # 절전 때 화면 메모리 보존 (PreserveVideoMemoryAllocations 와 짝)
-               "libnvidia-encode1", "libnvcuvid1"]   # NVENC·NVDEC (영상 인코딩·디코딩)
+               "libnvidia-encode1", "libnvcuvid1",   # NVENC·NVDEC (영상 인코딩·디코딩)
+               # GBM 연결 — gbm/nvidia-drm_gbm.so 는 libnvidia-allocator1 에 있고 nvidia-driver-libs 의 "권장"뿐이라
+               #   --no-install-recommends 로는 빠진다. 없으면 합성기 버퍼가 Mesa(llvmpipe)로 모디파이어 없이 만들어져
+               #   NVIDIA 가 그 버퍼로 못 그려 까만 화면 ("no RBO could be obtained" — Z97 GTX 980, 2026-12-11)
+               "libnvidia-allocator1", "libnvidia-egl-gbm1"]
 LEGACY_PREFS_TEXT = """# SekaiOS: 이 컴퓨터는 데비안 550 NVIDIA 드라이버를 쓴다 (맥스웰·파스칼·볼타 카드 — sekai-gpu)
 #   NVIDIA 저장소(590 이후)는 이 카드를 모르므로 거기서 오는 드라이버는 받지 않는다
 Package: nvidia-* libnvidia-* libcuda* libnvcuvid* libnvoptix* libegl-nvidia* libgles-nvidia* libglx-nvidia* libgl1-nvidia* xserver-xorg-video-nvidia* firmware-nvidia-* libxnvctrl*
