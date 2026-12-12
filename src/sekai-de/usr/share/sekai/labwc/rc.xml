@@ -75,9 +75,10 @@
     </fields>
   </windowSwitcher>
 
-  <!-- 크기 조절: 창 바깥 14px 까지 잡힌다 (WorldLink resize_on_border 를 재어 맞춤) -->
+  <!-- 크기 조절: 테두리 1px + 창 바깥 7px (윈도우 11·labwc 기본과 같다). 예전 14 는 레거시(Hyprland)에서 옮긴 값이라
+       160% 배율에선 창 바깥 21픽셀까지 잡혀 판정이 밖에 있는 느낌이었다 (P5405, 2026-12-12) -->
   <resize>
-    <minimumArea>14</minimumArea>
+    <minimumArea>8</minimumArea>
   </resize>
 
   <focus>
