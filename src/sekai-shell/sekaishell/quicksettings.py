@@ -1471,7 +1471,19 @@ class QuickSettings(PanelPopup):
         wd = self._wifi_dev()
         dev = wd["dev"] if wd else None
         self.close()
-        WifiDialog(None, net["ssid"] if net else None, dev, security="eap" if net else None)
+        if net is None:
+            WifiDialog(None, None, dev)
+            return
+
+        # 저장된 프로필이 있으면 (암호가 바뀌어 다시 로그인) 사용자 이름·방법·인증서를 채워 연다 — 설정 앱과 같게
+        def work():
+            try:
+                pre = nm.saved_eap_prefill(net["ssid"])
+            except Exception as e:                        # 채울 값이 없어도 창은 열려야 한다
+                dbg("저장된 로그인 값 읽기 실패", repr(e))
+                pre = {}
+            GLib.idle_add(lambda: WifiDialog(None, net["ssid"], dev, security="eap", prefill=pre) and False)
+        threading.Thread(target=work, daemon=True).start()
 
     def _wifi_done(self, ui, err, had_pw, net=None):
         self._wifi_busy = False

@@ -1,5 +1,7 @@
 """Wi-Fi 연결 창 — 숨겨진 네트워크·회사·학교(802.1X) 로그인까지 (설정 › 네트워크와 빠른 설정이 함께 쓴다).
 예전에는 설정 페이지에 있어 빠른 설정(공용)이 설정 앱을 불러야 했다 (카나데 층 위반)."""
+import os
+import shutil
 import threading
 
 import gi
@@ -138,6 +140,35 @@ PHASE2 = {"peap": [("mschapv2", "MSCHAPv2"), ("gtc", "GTC")],
           "ttls": [("pap", "PAP"), ("mschapv2", "MSCHAPv2")]}
 
 
+CERT_DIR = os.path.join(os.path.expanduser("~"), ".local", "share", "sekai", "wifi-certs")
+
+
+def _keep_cert(path, ssid):
+    """고른 CA 인증서를 사용자 폴더에 복사해 둔다 — 원본을 옮기거나 지워도 연결이 끊기지 않게.
+    반환: (복사한 경로, 오류|None)"""
+    if not path or not os.path.isfile(path):
+        return "", "CA 인증서 파일을 고르세요"
+    try:
+        if os.path.getsize(path) > 256 * 1024:
+            return "", "인증서 파일이 너무 큽니다 — 올바른 CA 인증서인지 확인하세요"
+        with open(path, "rb") as f:
+            head = f.read(64)
+    except OSError:
+        return "", "인증서 파일을 읽지 못했습니다"
+    if not (head.startswith(b"-----BEGIN") or head[:1] == b"\x30"):      # PEM 또는 DER(ASN.1 SEQUENCE)
+        return "", "인증서 파일 형식이 아닙니다 (PEM·DER)"
+    name = "".join(c if c.isalnum() or c in "-_." else "_" for c in ssid) or "wifi"
+    dest = os.path.join(CERT_DIR, f"{name}{os.path.splitext(path)[1].lower() or '.pem'}")
+    if os.path.realpath(path) == os.path.realpath(dest):
+        return dest, None
+    try:
+        os.makedirs(CERT_DIR, mode=0o700, exist_ok=True)
+        shutil.copyfile(path, dest)
+    except OSError:
+        return "", "인증서 파일을 복사하지 못했습니다"
+    return dest, None
+
+
 class WifiDialog:
     """Wi-Fi 연결 창.
       ssid=None          숨겨진 네트워크 연결 (네트워크 이름 · 보안 종류 · 키)
@@ -181,9 +212,19 @@ class WifiDialog:
         self.rows["pw"] = f.add("암호", self.pw_e)
         self.anon_e = _entry(pre.get("anon", ""), placeholder="적지 않아도 됩니다", max_len=128)
         self.rows["anon"] = f.add("익명 ID", self.anon_e)
-        self.ca_c = combo([("system", "시스템 인증서 사용"), ("none", "확인 안 함")], pre.get("ca", "system"),
-                          on_change=lambda _v: self._ca_changed())
+        self.ca_c = combo([("system", "시스템 인증서 사용"), ("file", "인증서 파일 선택"), ("none", "확인 안 함")],
+                          pre.get("ca", "system"), on_change=lambda _v: self._ca_changed())
         self.rows["ca"] = f.add("CA 인증서", self.ca_c)
+        # 사설 인증 기관을 쓰는 학교·회사 — 기관이 나눠 준 인증서 파일 (국민대 KMU_WiFi 의 서버도 사설 인증서)
+        self.ca_file = Gtk.FileChooserButton(title="CA 인증서 파일 선택", action=Gtk.FileChooserAction.OPEN)
+        flt = Gtk.FileFilter()
+        flt.set_name("인증서 (*.pem, *.crt, *.cer, *.der)")
+        for pat in ("*.pem", "*.crt", "*.cer", "*.der", "*.PEM", "*.CRT", "*.CER", "*.DER"):
+            flt.add_pattern(pat)
+        self.ca_file.add_filter(flt)
+        if pre.get("ca_file") and os.path.isfile(pre["ca_file"]):
+            self.ca_file.set_filename(pre["ca_file"])
+        self.rows["cafile"] = f.add("인증서 파일", self.ca_file, note="기관이 안내한 인증 기관(CA) 인증서")
         self.dom_e = _entry(pre.get("domain", ""), placeholder="예: radius.example.ac.kr", max_len=253)
         self.rows["dom"] = f.add("서버 도메인", self.dom_e, note="기관이 알려 준 인증 서버의 이름 — 이 이름의 "
                                                           "인증서를 가진 서버에만 암호를 보냅니다")
@@ -231,8 +272,10 @@ class WifiDialog:
     def _ca_changed(self):
         eap = self._sec() == "eap"
         system = self.ca_c.get_active_id() == "system"
-        _show_rows(self.rows["dom"], eap and system)
-        _show_rows(self.rows["warn"], eap and not system)
+        cfile = self.ca_c.get_active_id() == "file"
+        _show_rows(self.rows["cafile"], eap and cfile)
+        _show_rows(self.rows["dom"], eap and (system or cfile))
+        _show_rows(self.rows["warn"], eap and not (system or cfile))
 
     def _spec(self):
         """입력 검사 → (오류, spec)"""
@@ -261,13 +304,19 @@ class WifiDialog:
             if "\n" in pw or len(pw) > 256:
                 return "암호에 쓸 수 없는 글자가 있습니다", None
             ca = self.ca_c.get_active_id()
-            if ca == "system":
-                err = check_domain(self.dom_e.get_text())
+            dom = self.dom_e.get_text().strip()
+            if ca == "system" or (ca == "file" and dom):        # 파일이면 도메인은 알 때만
+                err = check_domain(dom)
+                if err:
+                    return err, None
+            ca_file = ""
+            if ca == "file":
+                ca_file, err = _keep_cert(self.ca_file.get_filename(), ssid)
                 if err:
                     return err, None
             spec.update(eap=self.eap_c.get_active_id(), phase2=self.p2_c.get_active_id() or "mschapv2",
-                        identity=ident, anon=self.anon_e.get_text().strip(), secret=pw, ca=ca,
-                        domain=self.dom_e.get_text().strip().rstrip("."))
+                        identity=ident, anon=self.anon_e.get_text().strip(), secret=pw, ca=ca, ca_file=ca_file,
+                        domain=dom.rstrip("."))
         return None, spec
 
     def _go(self, f):

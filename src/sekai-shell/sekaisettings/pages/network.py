@@ -43,6 +43,7 @@ from sekaishell.nm import (DEV_TYPES,
                            conn_label,
                            dns_manual,
                            dns_summary,
+                           eap_prefill,
                            import_vpn,
                            ip_summary,
                            is_enterprise,
@@ -1033,10 +1034,7 @@ class NetworkPage(StatusLine):
 
     def enterprise_edit(self, pr):
         s = pr["s"]
-        pre = {"identity": s.get("802-1x.identity", ""), "anon": _blank(s.get("802-1x.anonymous-identity")),
-               "eap": (_list(s.get("802-1x.eap")) or ["peap"])[0], "phase2": _blank(s.get("802-1x.phase2-auth")),
-               "ca": "system" if _blank(s.get("802-1x.ca-path")) or s.get("802-1x.system-ca-certs") == "yes"
-               else "none", "domain": _blank(s.get("802-1x.domain-suffix-match"))}
+        pre = eap_prefill(s)
         WifiDialog(_parent(self.p), s.get("802-11-wireless.ssid", ""), pr.get("dev") or None, security="eap",
                    on_done=lambda: self._load_props(pr["uuid"], pr.get("dev")) if not self.dead else None,
                    prefill=pre)

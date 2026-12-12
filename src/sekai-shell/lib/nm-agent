@@ -36,6 +36,7 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from sekaishell import authui  # noqa: E402
+from sekaishell.nm import direct_mark_path  # noqa: E402
 
 DEBUG = os.environ.get("SEKAI_DEBUG") == "1"
 
@@ -471,6 +472,13 @@ class Agent:
             if not flags & ALLOW_INTERACTION:
                 # 우리는 암호를 보관하지 않는다 — 물어볼 수 없으면 줄 것이 없다
                 req.reply(error=ERR_NO_SECRETS, text="보관한 암호가 없습니다")
+                return
+            uuid = str((conn.get("connection") or {}).get("uuid", ""))
+            if uuid and os.path.exists(direct_mark_path(uuid)):
+                # 설정·빠른 설정의 Wi-Fi 창이 암호를 들고 직접 켜는 중 — 다음 에이전트(nmcli 의 passwd-file)에게 넘긴다.
+                #   여기서 창을 띄우면 그 암호는 쓰이지 않고 창이 두 개가 된다 (sekaishell.nm.direct_mark_path)
+                dbg("직접 연결 중이라 넘김", uuid, setting)
+                req.reply(error=ERR_NO_SECRETS, text="연결하는 창이 암호를 넘깁니다")
                 return
             if ctype == "vpn" or setting == "vpn":
                 log("VPN 암호 요청은 아직 지원하지 않습니다:", (conn.get("connection") or {}).get("id", path))

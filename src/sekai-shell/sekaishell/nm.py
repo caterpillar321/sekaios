@@ -124,9 +124,11 @@ NM_ERRORS = (
 
 
 def _secrets_error(err):
+    """연결을 켤 때 암호가 없거나 서버가 받지 않았다는 오류인가. 설정 이름("802-1x.identity" 같은)만 보고 고르면
+    프로필 고치기 오류까지 "암호가 맞지 않습니다"가 됐다 — 암호 요청 실패의 문장으로만 본다"""
     low = (err or "").lower()
-    return "secrets were required" in low or "no secrets" in low or "802-11-wireless-security" in low \
-        or "802-1x" in low or "vpn.secrets" in low
+    return "secrets were required" in low or "no secrets" in low or "vpn.secrets" in low \
+        or re.search(r"'(802-1x|802-11-wireless-security)\.[a-z0-9-]+' not given", low) is not None
 
 
 def nm_error(err, fallback="실패했습니다", secrets="암호가 맞지 않습니다"):
@@ -268,21 +270,89 @@ def passwd_file_value(secret):
     return "".join("\\%03o" % b for b in secret.encode("utf-8"))
 
 
-def _up_secret(uuid, field, secret, timeout=45):
-    """연결을 켠다. 비밀번호는 명령줄에 넣지 않고 `connection up … passwd-file` 로 메모리 파일(memfd)에
-    담아 넘긴다 — NetworkManager 는 이렇게 받은 시스템 소유(flags 0) 비밀번호를 프로필에 저장한다.
-    반환: None(성공) 또는 nmcli 의 오류 원문"""
-    if not field or secret is None:
-        ok, _o, err = _nmrun(["-w", str(timeout), "connection", "up", uuid], timeout + 15)
-        return None if ok else (err or "알 수 없는 오류")
-    fd = os.memfd_create("sekai-net", os.MFD_CLOEXEC)
+def direct_mark_path(uuid):
+    """우리 창이 직접 연결하는 중인 연결의 표시 파일 — 세션 암호 창(lib/nm-agent)은 이 연결의 암호 요청을
+    받으면 "줄 암호 없음"으로 넘긴다. 암호가 틀려 NetworkManager 가 다시 물을 때 두 번째 암호 창이 뜨지 않고
+    우리 창이 실패를 받아 다시 묻게 한다 (P5405 학교 802.1X, 2026-12-12 — 로그인 창 위에 "네트워크 인증" 창)"""
+    base = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    return os.path.join(base, "sekai-nm-direct", uuid)
+
+
+NM_BUS = "org.freedesktop.NetworkManager"
+
+
+def store_secret(uuid, field, secret):
+    """(작업 스레드) 프로필에 비밀번호를 넣어 둔다 — D-Bus Update2 (명령줄·파일에 남지 않는다).
+    field: "802-1x.password" · "802-11-wireless-security.psk" 처럼 "설정.키". 플래그 0(시스템 소유)이라
+    NetworkManager 가 root 만 읽는 프로필에 저장하고, 켤 때 에이전트에게 묻지 않는다.
+    nmcli 의 passwd-file 은 Wi-Fi 에서 쓰이지 않았다: NetworkManager 는 먼저 등록된 세션 암호 창에게 먼저 묻고,
+    802.1X 요청은 nmcli 의 에이전트가 아예 받지 않는다 ("No agents were available", P5405 2026-12-12).
+    반환: None(성공) 또는 오류 원문"""
+    from gi.repository import Gio, GLib
+    setting, key = field.split(".", 1)
     try:
-        os.write(fd, f"{field}:{passwd_file_value(secret)}\n".encode())
-        os.lseek(fd, 0, os.SEEK_SET)
-        ok, _o, err = _nmrun(["-w", str(timeout), "connection", "up", uuid, "passwd-file", f"/dev/fd/{fd}"],
-                             timeout + 15, pass_fds=(fd,))
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        flags = Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION
+        path = bus.call_sync(NM_BUS, "/org/freedesktop/NetworkManager/Settings",
+                             "org.freedesktop.NetworkManager.Settings", "GetConnectionByUuid",
+                             GLib.Variant("(s)", (uuid,)), GLib.VariantType("(o)"), flags, 10000, None).unpack()[0]
+        iface = "org.freedesktop.NetworkManager.Settings.Connection"
+        top = bus.call_sync(NM_BUS, path, iface, "GetSettings", None, GLib.VariantType("(a{sa{sv}})"),
+                            flags, 10000, None).get_child_value(0)
+        # 값은 Variant 그대로 옮긴다 (unpack 하면 형식(바이트 배열·u32 …)이 흐려진다)
+        groups = {}
+        for i in range(top.n_children()):
+            ent = top.get_child_value(i)
+            inner = ent.get_child_value(1)
+            groups[ent.get_child_value(0).get_string()] = {
+                inner.get_child_value(j).get_child_value(0).get_string():
+                    inner.get_child_value(j).get_child_value(1).get_variant()
+                for j in range(inner.n_children())}
+        groups.setdefault(setting, {})[key] = GLib.Variant("s", secret)
+        bus.call_sync(NM_BUS, path, iface, "Update2",
+                      GLib.Variant("(a{sa{sv}}ua{sv})", (groups, 0x1, {})),     # 0x1 = 디스크에 저장
+                      None, flags, 30000, None)
+    except GLib.Error as e:
+        return e.message or "프로필에 암호를 넣지 못했습니다"
+    return None
+
+
+def _up_secret(uuid, field, secret, timeout=45):
+    """연결을 켠다. 반환: None(성공) 또는 오류 원문.
+    Wi-Fi 비밀번호는 먼저 프로필에 넣어 두고(store_secret) 켠다. VPN 은 `connection up … passwd-file` 로
+    메모리 파일(memfd)에 담아 넘긴다 (VPN 플러그인은 nmcli 의 에이전트로 받는다).
+    켜는 동안은 direct_mark_path 표시를 둬서 세션 암호 창이 끼어들지 않게 한다 (암호가 없거나 틀리면
+    우리 창이 실패를 받아 다시 묻는다)"""
+    if field and secret is not None and not field.startswith("vpn."):
+        err = store_secret(uuid, field, secret)
+        if err is not None:
+            return err
+        field = None
+    mark = direct_mark_path(uuid)
+    try:
+        os.makedirs(os.path.dirname(mark), mode=0o700, exist_ok=True)
+        with open(mark, "w"):
+            pass
+    except OSError:
+        mark = None
+    fd = None
+    try:
+        if not field or secret is None:
+            ok, _o, err = _nmrun(["-w", str(timeout), "connection", "up", uuid], timeout + 15)
+        else:
+            fd = os.memfd_create("sekai-net", os.MFD_CLOEXEC)
+            os.write(fd, f"{field}:{passwd_file_value(secret)}\n".encode())
+            os.lseek(fd, 0, os.SEEK_SET)
+            ok, _o, err = _nmrun(["-w", str(timeout), "connection", "up", uuid, "passwd-file", f"/dev/fd/{fd}"],
+                                 timeout + 15, pass_fds=(fd,))
     finally:
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
+        if mark:
+            try:
+                os.unlink(mark)
+            except OSError:
+                pass
     return None if ok else (err or "알 수 없는 오류")
 
 
@@ -310,12 +380,20 @@ def connect_wifi(spec, dev=None, timeout=45):
     elif sec == "eap":
         props += ["wifi-sec.key-mgmt", "wpa-eap", "802-1x.eap", spec["eap"], "802-1x.phase2-auth", spec["phase2"],
                   "802-1x.identity", spec["identity"], "802-1x.anonymous-identity", spec.get("anon", ""),
-                  "802-1x.password-flags", "0"]
-        if spec.get("ca") == "system":
+                  "802-1x.password-flags", "0",
+                  # 기관 계정은 그 사람의 것 — 이 컴퓨터의 다른 사용자가 같은 계정으로 붙지 않게 (윈도우도 사용자별)
+                  "connection.permissions", f"user:{_user_name()}"]
+        ca = spec.get("ca")
+        if ca == "system":
             # 시스템이 믿는 인증 기관 + 서버 이름(도메인) 확인 — 같은 이름의 가짜 네트워크에 암호를 보내지 않게
-            props += ["802-1x.ca-path", "/etc/ssl/certs", "802-1x.domain-suffix-match", spec["domain"]]
+            props += ["802-1x.ca-cert", "", "802-1x.ca-path", "/etc/ssl/certs",
+                      "802-1x.domain-suffix-match", spec["domain"]]
+        elif ca == "file":
+            # 기관이 나눠 준 인증 기관 인증서 (사설 인증서를 쓰는 학교·회사) — 도메인은 알면 함께
+            props += ["802-1x.ca-path", "", "802-1x.ca-cert", spec["ca_file"],
+                      "802-1x.domain-suffix-match", spec.get("domain", "")]
         else:
-            props += ["802-1x.ca-path", "", "802-1x.domain-suffix-match", ""]
+            props += ["802-1x.ca-cert", "", "802-1x.ca-path", "", "802-1x.domain-suffix-match", ""]
         field = "802-1x.password"
     uuid, created = saved_uuid(ssid), False
     if uuid:
@@ -337,8 +415,39 @@ def connect_wifi(spec, dev=None, timeout=45):
         _nmrun(["connection", "delete", uuid], 15)
     if err is None:
         return None
-    return nm_error(err, "연결하지 못했습니다",
-                    secrets="사용자 이름 또는 암호가 맞지 않습니다" if sec == "eap" else "암호가 맞지 않습니다")
+    return nm_error(err, "연결하지 못했습니다", secrets=EAP_REJECTED if sec == "eap" else "암호가 맞지 않습니다")
+
+
+# 기관 서버가 로그인을 받지 않았을 때 — 서버는 이유를 알려 주지 않는다. 암호가 맞아도 로그인 방식이 서버와
+#   다르면 똑같이 실패한다 (국민대 KMU_WiFi: FreeRADIUS 가 TTLS·GTC 를 원해 PEAP+MSCHAPv2 는 늘 실패, 2026-12-12)
+EAP_REJECTED = ("서버가 로그인을 받지 않았습니다 — 사용자 이름·암호를 확인하세요. 맞다면 기관이 쓰는 로그인 방식이 "
+                "다를 수 있습니다: EAP 방법·2단계 인증을 TTLS + PAP 또는 PEAP + GTC 로 바꿔 보세요")
+
+
+def _user_name():
+    import pwd
+    return pwd.getpwuid(os.getuid()).pw_name
+
+
+def eap_prefill(s):
+    """저장된 프로필 설정(read_props 의 "s") → Wi-Fi 로그인 창에 채울 값"""
+    ca_file = _blank(s.get("802-1x.ca-cert"))
+    if ca_file.startswith("file://"):
+        ca_file = ca_file[len("file://"):]
+    ca = "file" if ca_file else "system" if _blank(s.get("802-1x.ca-path")) or s.get("802-1x.system-ca-certs") == "yes" \
+        else "none"
+    return {"identity": _blank(s.get("802-1x.identity")), "anon": _blank(s.get("802-1x.anonymous-identity")),
+            "eap": (_list(s.get("802-1x.eap")) or ["peap"])[0], "phase2": _blank(s.get("802-1x.phase2-auth")),
+            "ca": ca, "ca_file": ca_file, "domain": _blank(s.get("802-1x.domain-suffix-match"))}
+
+
+def saved_eap_prefill(ssid):
+    """(작업 스레드) 이 SSID 의 저장된 기관 로그인 값 — 없으면 {}"""
+    uuid = saved_uuid(ssid)
+    if uuid is None:
+        return {}
+    ok, out, _e = _nmrun(["-t", "-c", "no", "connection", "show", uuid])
+    return eap_prefill(parse_kv(out)) if ok else {}
 
 
 def wifi_connect_secret(ssid, sec, pw, dev=None, timeout=45):
