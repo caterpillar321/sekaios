@@ -11,15 +11,13 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, GLib  # noqa: E402
 
-from sekaishell import appmgr  # noqa: E402
+from sekaishell import appmgr, browsers  # noqa: E402
 
 from ..util import LOCK_NOW, run, spawn
 from ..widgets import Page, button, combo, info, row
 
 TERMINALS = [("sekai-terminal", "SekaiOS 터미널 (자동)"), ("nenerobo", "Nenerobo"), ("kitty", "Kitty"),
              ("foot", "Foot"), ("xterm", "XTerm")]
-BROWSERS = [("chromium", "Chromium"), ("google-chrome", "Google Chrome"),
-            ("firefox-esr", "Firefox ESR")]
 FILERS = [("sekai-files", "파일 탐색기"), ("thunar", "Thunar"), ("pcmanfm", "PCManFM")]
 
 def _name_keys():
@@ -65,11 +63,12 @@ def build_defaults(store):
         icon=["utilities-terminal", "terminal"],
         control=combo(_available(TERMINALS), a["terminal"],
                       lambda v: store.set("apps", "terminal", v)))
-    row(s, "웹 브라우저", None,
+    # 웹 주소를 연다고 알린 앱 전부 (데비안·Flathub) — 값은 데스크톱 id, 지금 값은 실제 기본 브라우저에서
+    web = browsers.browsers()
+    row(s, "웹 브라우저", None if web else "설치된 웹 브라우저가 없습니다",
         icon=["web-browser", "internet-web-browser"],
-        control=combo(_available(BROWSERS), a["browser"],
-                      lambda v: (store.set("apps", "browser", v),
-                                 _set_default_browser(v))))
+        control=combo(web, browsers.default_browser() or None,
+                      lambda v: v and (store.set("apps", "browser", v), browsers.set_default_browser(v))))
     row(s, "파일 관리자", None,
         icon=["system-file-manager", "folder"],
         control=combo(_available(FILERS), a["files"],
@@ -79,11 +78,10 @@ def build_defaults(store):
     row(s, "스토어", "데비안 저장소의 앱 2,000여 개를 찾아 설치합니다",
         icon=["system-software-install", "package-x-generic"],
         control=button("스토어 열기", lambda: spawn("sekai-store")))
-    if not shutil.which("google-chrome"):
+    if not browsers.chrome_installed():                  # 스토어(Flathub)로 깐 크롬도 깔린 것으로 본다
         row(s, "Google Chrome 설치", "구글 계정 동기화가 되는 정식 크롬을 내려받습니다",
             icon=["google-chrome", "web-browser"],
-            control=button("설치 도우미 열기",
-                           lambda: spawn("sekai-install-chrome")))
+            control=button("설치 도우미 열기", _open_chrome_installer))
     row(s, "설치 파일로 앱 설치", "내려받은 .deb 설치 파일을 엽니다 (파일 탐색기에서 두 번 눌러도 됩니다)",
         icon=["system-software-install", "package-x-generic"],
         control=button("파일 선택…", lambda: spawn("sekai-appinstall")))
@@ -96,13 +94,21 @@ def build_defaults(store):
     return p
 
 
-def _set_default_browser(cmd):
-    """xdg-settings 로 기본 브라우저를 등록한다 (.desktop 이 있을 때만)."""
-    for name in (f"{cmd}.desktop", f"{cmd}-browser.desktop"):
-        for d in DESKTOP_DIRS:
-            if os.path.exists(os.path.join(d, name)):
-                run(["xdg-settings", "set", "default-web-browser", name])
-                return
+def _open_chrome_installer():
+    """설치 도우미는 관리자 권한으로 터미널에서 돈다 — 시작 메뉴 항목(.desktop)을 그대로 띄운다.
+    예전엔 sekai-install-chrome 을 터미널·sudo 없이 띄워 "sudo 로 실행하세요"만 찍고 조용히 끝났다"""
+    from gi.repository import Gio
+    try:
+        app = Gio.DesktopAppInfo.new("sekai-install-chrome.desktop")
+    except TypeError:
+        app = None
+    if app is not None:
+        try:
+            app.launch([], None)
+            return
+        except GLib.Error:
+            pass
+    spawn(["sekai-terminal", "-T", "Google Chrome 설치", "-e", "sudo", "sekai-install-chrome"])
 
 
 def _desktop_entries():

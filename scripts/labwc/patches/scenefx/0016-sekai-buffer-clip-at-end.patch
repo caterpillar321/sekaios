@@ -1,0 +1,35 @@
+diff --git a/include/scenefx/types/wlr_scene.h b/include/scenefx/types/wlr_scene.h
+index ff825bb..ad76b84 100644
+--- a/include/scenefx/types/wlr_scene.h
++++ b/include/scenefx/types/wlr_scene.h
+@@ -240,12 +240,6 @@ struct wlr_scene_buffer {
+ 	 */
+ 	struct wlr_scene_output *primary_output;
+ 
+-	/*
+-	 * SekaiOS: 그릴 창 영역 (노드 기준 논리 좌표, 비면 끈다) — 이 상자 바깥(앱이 그린 그림자 여백)은 그리지
+-	 * 않고, corners 도 이 상자에 적용한다. 앱이 제목줄을 그리는 창(크롬·GTK4)을 WorldLink 처럼 둥글게.
+-	 * 클릭 판정은 그대로 (앱의 가장자리 크기 조절이 그대로 된다)
+-	 */
+-	struct wlr_box sekai_clip;
+ 	float opacity;
+ 	enum wlr_scale_filter_mode filter_mode;
+ 	struct wlr_fbox src_box;
+@@ -282,6 +276,17 @@ struct wlr_scene_buffer {
+ 
+ 	struct fx_corner_radii corners;
+ 	struct linked_node blur;
++	/*
++	 * SekaiOS: 그릴 창 영역 (노드 기준 논리 좌표, 비면 끈다) — 이 상자 바깥(앱이 그린 그림자 여백)은 그리지
++	 * 않고, corners 도 이 상자에 적용한다. 앱이 제목줄을 그리는 창(크롬·GTK4)을 WorldLink 처럼 둥글게.
++	 * 클릭 판정은 그대로 (앱의 가장자리 크기 조절이 그대로 된다)
++	 *
++	 * 반드시 구조체 맨 끝에 — 앞부분은 wlroots 의 wlr_scene_buffer 와 칸 배치가 같아야 한다. wlroots 함수
++	 * (창 캡처 원본 wlr_ext_image_capture_source_v1_create_with_scene_node 등)가 이 노드를 wlroots 배치로 읽는다.
++	 * 예전엔 opacity 앞에 있어 dst_width 가 밀려 읽혀 창 크기가 0 → 작업 표시줄 미리보기가 늘 아이콘이었다
++	 * (P5405, 2026-12-12 · 같은 실수: wlr_scene_output 의 색 필터 칸, sekai61)
++	 */
++	struct wlr_box sekai_clip;
+ };
+ 
+ /** A viewport for an output in the scene-graph */

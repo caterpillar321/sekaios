@@ -10,6 +10,15 @@ say(){ printf '%s==>%s %s\n' "$C_B" "$C_0" "$*"; }
 
 [ "$(id -u)" -eq 0 ] || { echo "sudo sekai-install-chrome 로 실행하세요"; exit 1; }
 
+# 이미 있으면 (구글 저장소 꾸러미 · 스토어로 깐 Flathub 판) 다시 깔지 않는다 — 둘이 함께 깔리면 시작 메뉴에 크롬이 둘
+if command -v google-chrome-stable >/dev/null 2>&1 || command -v google-chrome >/dev/null 2>&1; then
+    echo; echo "  Google Chrome 이 이미 설치되어 있습니다."; echo; exit 0
+fi
+if command -v flatpak >/dev/null 2>&1 && { flatpak info --system com.google.Chrome >/dev/null 2>&1 ||
+        { [ -n "${SUDO_USER:-}" ] && runuser -u "$SUDO_USER" -- flatpak info --user com.google.Chrome >/dev/null 2>&1; }; }; then
+    echo; echo "  Google Chrome 이 이미 설치되어 있습니다 (스토어 · Flathub 판)."; echo; exit 0
+fi
+
 cat <<EOF
 
   Google Chrome 은 구글이 배포하는 독점 소프트웨어입니다.

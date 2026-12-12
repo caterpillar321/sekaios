@@ -17,6 +17,7 @@ if os.path.isdir(os.path.join(HERE, "sekaishell")):
 from sekaishell.layer import GtkLayerShell  # noqa: E402  (X11 기본 화면 모드에선 흉내)
 from sekaishell import layer as _layer                   # noqa: E402
 from sekaishell import config as _config                 # noqa: E402
+from sekaishell import browsers                         # noqa: E402
 from sekaishell.launchers import desktop_dir             # noqa: E402
 from sekaishell.popup import ClickCatcher, PanelPopup, make_translucent  # noqa: E402
 from sekaishell.tray import TrayBox                     # noqa: E402
@@ -350,6 +351,9 @@ def load_apps():
                     if k.strip())),
                 "path": os.path.join(d, fn),              # 바탕 화면 바로 가기를 만들 때 복사한다
             })
+    # 크롬이 이미 있으면(데비안·Flathub) 설치 도우미는 시작 메뉴에서 뺀다 — 깔린 뒤에도 "설치"가 남아 있었다
+    if browsers.chrome_installed([a["id"] for a in apps]):
+        apps = [a for a in apps if a["id"] != "sekai-install-chrome"]
     apps.sort(key=lambda a: sort_key(a["name"]))
     return apps
 
@@ -460,7 +464,8 @@ def icon_image(names, size):
 #   사용자가 고치면 ~/.config/sekai/start-pins.json (sekaishell/startpins.py) 을 쓴다
 DEFAULT_PINS = [
     ("파일",     ["sekai-files", "thunar"],                                 ["system-file-manager", "folder"]),
-    ("웹",       ["google-chrome", "chromium", "firefox-esr"],             ["chromium", "web-browser"]),
+    ("웹",       ["google-chrome", "com.google.Chrome", "chromium", "firefox-esr", "org.mozilla.firefox"],
+                 ["chromium", "web-browser"]),
     ("터미널",   ["org.sekaios.Nenerobo", "kitty", "foot", "footclient"],   ["utilities-terminal"]),
     ("메모장",   ["sekai-notepad", "org.xfce.mousepad"],                    ["accessories-text-editor"]),
     ("계산기",   ["sekai-calc", "galculator"],                              ["accessories-calculator"]),

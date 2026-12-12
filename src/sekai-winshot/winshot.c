@@ -166,7 +166,13 @@ static void s_dmabuf_device(void *d, struct ext_image_copy_capture_session_v1 *s
 static void s_dmabuf_format(void *d, struct ext_image_copy_capture_session_v1 *s, uint32_t f, struct wl_array *m) {
     (void)d; (void)s; (void)f; (void)m;
 }
-static void s_done(void *d, struct ext_image_copy_capture_session_v1 *s) { (void)d; (void)s; fr.buffer_done = 1; }
+/* 첫 done 은 크기 0×0·형식 없이 올 수 있다 — wlroots 의 창(장면 노드) 캡처 원본은 한 번 그려 본 뒤에야
+ * 크기를 알고 constraints 를 다시 보낸다. 그때까지 기다린다 (P5405 에서 미리보기가 늘 아이콘이던 까닭, 2026-12-12) */
+static void s_done(void *d, struct ext_image_copy_capture_session_v1 *s) {
+    (void)d; (void)s;
+    if (fr.width && fr.height && fr.have_buffer)
+        fr.buffer_done = 1;
+}
 static void s_stopped(void *d, struct ext_image_copy_capture_session_v1 *s) { (void)d; (void)s; fr.failed = 1; }
 static const struct ext_image_copy_capture_session_v1_listener session_listener = {
     .buffer_size = s_buffer_size, .shm_format = s_shm_format, .dmabuf_device = s_dmabuf_device,
