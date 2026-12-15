@@ -1197,22 +1197,38 @@ class StartMenu(Gtk.Window, SearchMixin):
         cr.fill_preserve()
         cr.clip()
         rgb = _accent_rgb()
-        for x0, width, col in ((0.70, 0.10, (*rgb, 0.07)), (0.80, 0.06, (1, 1, 1, 0.025)), (0.86, 0.10, (*rgb, 0.10))):
-            a, b = w * x0, w * (x0 + width)
-            cr.set_source_rgba(0, 0, 0, 0.10)               # 종이 밑그림자
-            cr.move_to(a - 5, h)
-            cr.line_to(a - 5 + h, 0)
-            cr.line_to(a + h, 0)
-            cr.line_to(a, h)
-            cr.close_path()
-            cr.fill()
+        # 왼쪽 레일 안에만 엇갈린 종이 띠 — '\' 띠 하나와 '/' 띠 둘이 레일 아래쪽에서 겹친다.
+        #   처음엔 왼쪽 180px 까지 깔았더니 앱 목록 아이콘 뒤로 X 자가 크게 걸쳐 시끄러웠다 → 레일 폭만 (사용자 12-15)
+        kids = widget.get_children()
+        rail_w = kids[0].get_allocated_width() if kids else 56
+        cr.rectangle(0, 0, rail_w, h)
+        cr.clip()
+
+        def band(kind, k1, k2, col, shadow=True):
+            """kind '/' : x + y 가 k1..k2 인 띠, '\\' : y - x 가 k1..k2 인 띠 (화면 좌표, y 는 아래로)"""
+            def poly(c1, c2):
+                if kind == "/":
+                    cr.move_to(c1, 0)
+                    cr.line_to(c2, 0)
+                    cr.line_to(c2 - h, h)
+                    cr.line_to(c1 - h, h)
+                else:
+                    cr.move_to(0, c1)
+                    cr.line_to(0, c2)
+                    cr.line_to(h, c2 + h)
+                    cr.line_to(h, c1 + h)
+                cr.close_path()
+            if shadow:
+                cr.set_source_rgba(0, 0, 0, 0.12)            # 종이 밑그림자 — 위쪽 가장자리를 따라
+                poly(k1 - 5, k1)
+                cr.fill()
             cr.set_source_rgba(*col)
-            cr.move_to(a, h)
-            cr.line_to(a + h, 0)
-            cr.line_to(b + h, 0)
-            cr.line_to(b, h)
-            cr.close_path()
+            poly(k1, k2)
             cr.fill()
+        y0 = h * 0.60                                       # 두 띠가 만나는 높이
+        band("\\", y0 - 40, y0 - 8, (*rgb, 0.10))
+        band("/", y0 + 18, y0 + 58, (*rgb, 0.13))
+        band("/", y0 + 70, y0 + 82, (1, 1, 1, 0.04), shadow=False)
         cr.restore()
         if ok2:
             rounded(0.5)
