@@ -2694,7 +2694,9 @@ def main():
     panel.show_all()
     # 모니터마다 작업 표시줄 — 꽂고 뺄 때도 다시 맞춘다
     panel.sync_monitors()
-    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or type(hypr).__name__ == "WlrHypr":
+    # (WorldLink 는 autostart 가 배치를 적용한 직후 화면이 그려지기 전에 한 번 옮긴다 — Store.center_cursor.
+    #   여기서 또 옮기면 로그인하자마자 움직인 커서가 1~2초 뒤 튀었다)
+    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
         # 로그인 직후 초점(새 창이 뜨는 곳)과 커서를 주 디스플레이 가운데로 (윈도우처럼). labwc 는 커서가 있는 출력에
         #   새 창을 띄워서 커서만 옮기면 된다 (흉내층의 movecursor = 우리 규약 6판 warp_cursor, focusmonitor 는 할 일 없음).
         #   합성기는 커서를 첫 모니터 가운데에 두고, no_warps 라 focusmonitor 로는 커서가 안 따라온다 —
@@ -2719,7 +2721,21 @@ def main():
             _mon_src["id"] = 0
             return panel.sync_monitors()
         _mon_src["id"] = GLib.timeout_add(600, go)
-    Gdk.Display.get_default().connect("monitor-added", _monitors_changed)
+
+    def _monitor_added(*a):
+        # WorldLink: 출력이 새로 생기면(꽂거나, 로그인 뒤 모니터가 신호를 다시 잡아 출력이 새로 생기면) 저장된 배치를
+        #   다시 적용한다 — 합성기는 새 출력을 위치 모름으로 보고 맨 오른쪽에 붙여, 세로 모니터가 왼쪽 대신 오른쪽에
+        #   있었다 (메인 PC 2026-12-15). Hyprland 는 설정 파일의 monitor 줄로 스스로 맞춘다
+        if type(hypr).__name__ == "WlrHypr":
+            def reapply():
+                try:
+                    from sekaishell.store import Store
+                    Store().apply_display()
+                except Exception as e:
+                    print("[panel] 저장된 화면 배치 다시 적용 실패", e, flush=True)
+            threading.Thread(target=reapply, daemon=True).start()
+        _monitors_changed(*a)
+    Gdk.Display.get_default().connect("monitor-added", _monitor_added)
     Gdk.Display.get_default().connect("monitor-removed", _monitors_changed)
     pins.on_change(lambda: panel.queue_rebuild_all(0))
 

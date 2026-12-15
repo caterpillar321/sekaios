@@ -13,9 +13,9 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, GLib  # noqa: E402
 
 from sekaishell.store import display_key
-from ..util import hyprctl, keyword, spawn
+from ..util import hyprctl, keyword, run, spawn
 from ..widgets import Page, button, combo, row, switch
-from .arrange import ArrangeView
+from .arrange import ArrangeView, logical, reflow
 
 PLACEMENT = [("free", "자유 배치"), ("tile", "타일링")]
 from sekaishell import monscale
@@ -177,6 +177,54 @@ def _res_size(res, mon):
             or (mon.get("width", 0), mon.get("height", 0)))
 
 
+def _ctl_tool():
+    """커서 읽기·옮기기 — Hyprland 는 hyprctl, WorldLink 는 흉내층(sekai-hyprctl)"""
+    from sekaishell import wlrctl
+    return "sekai-hyprctl" if wlrctl.active() else "hyprctl"
+
+
+def cursor_snapshot():
+    """커서가 있는 모니터와 그 안의 상대 위치 — (이름, 가로 비율, 세로 비율, x, y) 또는 None.
+    WorldLink 는 합성기가 배치를 바꾸는 그 자리에서 커서를 제 출력에 둔다(labwc 0036) — 여기서 뒤늦게 옮기면
+    한 번 튀었다 1초 뒤 돌아와 더 이상했다. 그래서 레거시(Hyprland)에서만 쓴다"""
+    from sekaishell import wlrctl
+    if wlrctl.active():
+        return None
+    try:
+        x, y = (float(v) for v in run([_ctl_tool(), "cursorpos"]).replace(",", " ").split()[:2])
+    except (ValueError, TypeError):
+        return None
+    for m in hyprctl("monitors", js=True) or []:
+        if m.get("disabled"):
+            continue
+        w, h = logical(m)
+        mx, my = m.get("x", 0), m.get("y", 0)
+        if w and h and mx <= x < mx + w and my <= y < my + h:
+            return m.get("name"), (x - mx) / w, (y - my) / h, x, y
+    return None
+
+
+def keep_cursor(snap):
+    """화면 설정을 바꾼 뒤 커서를 원래 모니터의 같은 자리로 — 모니터가 옮겨 가거나 돌면 커서는 전체 좌표 그대로라
+    다른 곳으로 튀어 보였다 (윈도우는 제 모니터에 남긴다, 메인 PC 2026-12-15)"""
+    if not snap:
+        return False
+    name, rx, ry, x0, y0 = snap
+    m = next((m for m in hyprctl("monitors", js=True) or [] if m.get("name") == name and not m.get("disabled")), None)
+    if m is None:
+        return False
+    w, h = logical(m)
+    nx, ny = m.get("x", 0) + rx * w, m.get("y", 0) + ry * h
+    # 지금 커서 자리와 비교한다 (기억해 둔 옛 자리와 비교하면, 합성기가 이미 커서를 옮겼을 때 놓친다)
+    try:
+        cx, cy = (float(v) for v in run([_ctl_tool(), "cursorpos"]).replace(",", " ").split()[:2])
+    except (ValueError, TypeError):
+        cx, cy = x0, y0
+    if abs(nx - cx) >= 1 or abs(ny - cy) >= 1:
+        spawn([_ctl_tool(), "dispatch", "movecursor", f"{int(nx)} {int(ny)}"])
+    return False
+
+
 def build(store):
     p = Page("디스플레이")
     # 꺼 둔 모니터도 보여야 다시 켤 수 있다 — "monitors" 는 켜진 것만, "monitors all" 은 꺼진 것까지
@@ -269,10 +317,12 @@ def build(store):
     def restore(snap):
         cur = store.get("display")
         before = snapshot()
+        cursor = cursor_snapshot()
         store.data["display"] = snap
         store.save()
         store.apply_display()
         GLib.timeout_add(400, carry_windows, before)
+        GLib.timeout_add(500, keep_cursor, cursor)
         # 이번에 처음 설정한 모니터는 설정이 없던 상태(권장 모드)로
         for n in cur:
             if n not in snap:
@@ -327,22 +377,76 @@ def build(store):
         # "유지"를 누르기 전에는 화면에만 적용하고 저장하지 않는다 — 모니터가 못 받는 모드를 골라 화면이
         #   까매진 채 전원을 끄거나 앱이 죽으면, 저장된 나쁜 모드가 부팅 화면·로그인 화면·바탕화면에 남았다
         store.data.setdefault("display", {})[k] = d
+        cursor = cursor_snapshot()
+        if key in ("transform", "scale", "mode"):
+            reflow_positions(n, key, value, snap.get(k, {}))
         store.apply_display()
+        GLib.timeout_add(500, keep_cursor, cursor)
         confirm(snap)
+        if arrange["view"] is not None:          # 배치 그림도 새 크기·자리로 (합성기가 바꿀 틈을 두고)
+            GLib.timeout_add(700, refresh_arrange)
+
+    def reflow_positions(n, key, value, prev):
+        """회전·배율·해상도로 n 의 크기가 바뀌면, 맞닿아 있던 모니터끼리 계속 맞닿게 모든 모니터의 자리를 함께 적는다.
+        새 크기는 바꾼 값으로 미리 계산해 회전·배율과 자리를 한 번에 보낸다 (바꾼 뒤 읽어서 옮기면 그 사이 틈이 보인다)"""
+        live = [m for m in (hyprctl("monitors", js=True) or []) if not m.get("disabled")]
+        cur = next((m for m in live if n in (m.get("name"), display_key(m))), None)
+        if cur is None or len(live) < 2:
+            return
+        w, h = logical(cur)
+        scale = float(cur.get("scale") or 1.0)
+        # 지금 실제 방향 — 목록(hyprctl·wlr-randr)에 있다. 없으면 저장된 값
+        old_tr = int(cur.get("transform") or prev.get("transform", 0) or 0)
+        if key == "transform":
+            if int(value) % 2 != old_tr % 2:
+                w, h = h, w
+        else:
+            # 실제로 적용될 배율 — apply_display 는 고른 배율을 그 해상도에 맞게 살짝 고친다(_fit_scale, 107% → 1.0667).
+            #   고른 값 그대로 계산하면 몇 픽셀 어긋나 모니터 사이에 좁은 틈이 생기고 거기서 커서가 못 건넌다
+            k_ = key_of(n)
+            fitted = store._fit_scale(k_, store.data.get("display", {}).get(k_, {}))
+            try:
+                new = float(fitted)
+            except (TypeError, ValueError):
+                new = scale                        # auto — 합성기가 고른다, 지금 배율로 어림
+            if new <= 0:
+                return
+            if key == "scale":
+                w, h = round(w * scale / new), round(h * scale / new)
+            else:
+                res, _hz = _split(value)
+                try:
+                    pw, ph = (int(x) for x in res.split("x"))
+                except ValueError:
+                    return                         # "preferred" — 크기를 미리 모른다
+                if old_tr % 2:
+                    pw, ph = ph, pw
+                w, h = round(pw / new), round(ph / new)
+        rects = [dict(zip(("w", "h"), logical(m)), name=m.get("name"), x=int(m.get("x", 0)), y=int(m.get("y", 0)))
+                 for m in live]
+        pos = reflow(rects, cur.get("name"), w, h, current_primary())
+        if all(pos.get(r["name"]) == (r["x"], r["y"]) for r in rects):
+            return
+        disp = store.data.setdefault("display", {})
+        for name_, (x, y) in pos.items():
+            dd = dict(disp.get(key_of(name_), {}))
+            dd["position"] = f"{int(x)}x{int(y)}"
+            disp[key_of(name_)] = dd
 
     arrange = {"view": None}
     prim_sw = {}                   # 모니터 이름 → "주 디스플레이로 사용" 스위치
 
     def refresh_arrange():
-        now = hyprctl("monitors", js=True) or []
+        now = [m for m in (hyprctl("monitors", js=True) or []) if not m.get("disabled")]
         if arrange["view"] is not None:
-            arrange["view"].set_positions({m.get("name"): (m.get("x", 0), m.get("y", 0)) for m in now})
+            arrange["view"].set_monitors(now)     # 크기(회전·배율·해상도)까지 — 위치만 고치면 회전해도 그림이 그대로였다
         return False
 
     def apply_layout(pos):
         """배치 적용 — 모든 모니터의 위치를 한꺼번에 적고 적용, 그리고 유지할지 묻는다"""
         snap = copy.deepcopy(store.get("display"))
         before = snapshot()
+        cursor = cursor_snapshot()
         disp = store.data.setdefault("display", {})
         for n, (x, y) in pos.items():
             d = dict(disp.get(key_of(n), {}))
@@ -359,6 +463,7 @@ def build(store):
                 GLib.timeout_add(300, verify)
                 return False
             carry_windows(before)
+            keep_cursor(cursor)
             return False
         GLib.timeout_add(300, verify)
         confirm(snap)

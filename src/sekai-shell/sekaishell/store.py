@@ -874,19 +874,36 @@ class Store:
         return monscale.fmt(monscale.fit(size[0], size[1], m.get("scale", 1.0)))
 
     def apply_display(self):
+        lines = []
         for name, m in self.get("display").items():
             if not _DISPLAY_KEY_OK.fullmatch(name):
                 continue
             if not m.get("enabled", True):
-                keyword("monitor", f"{name}, disable")
+                lines.append(f"{name}, disable")
                 continue
             mode = display_mode(m)
             arg = f"{name}, {mode}, {m.get('position') or 'auto'}, {self._fit_scale(name, m)}"
-            if m.get("transform"):
-                arg += f", transform, {int(m['transform'])}"
+            # 가로(0)도 적는다 — 빼면 WorldLink(wlr-randr)는 지금 방향을 그대로 두어 세로에서 못 돌아왔다
+            arg += f", transform, {int(m.get('transform') or 0)}"
             # vrr 는 끌 때도 0 을 명시해야 켜져 있던 것이 꺼진다
             arg += f", vrr, {int(m.get('vrr', 0))}"
+            lines.append(arg)
+        from . import wlrctl
+        if wlrctl.active():
+            # WorldLink: 모니터 전부를 설정 하나로 (wlrctl.keyword_monitors — 따로 보내면 로그인 때 하나가 취소되어
+            #   세로 모니터가 오른쪽으로 갔다)
+            if lines:
+                wlrctl.keyword_monitors(lines)
+            return
+        for arg in lines:
             keyword("monitor", arg)
+
+    def center_cursor(self):
+        """커서를 주 디스플레이 가운데로 — WorldLink 로그인 때 배치를 적용한 직후 한 번 (labwc autostart).
+        예전엔 작업 표시줄이 뜬 뒤에 옮겨, 그새 움직인 커서가 튀었다"""
+        from . import wlrctl
+        if wlrctl.active():
+            wlrctl.center_cursor(self.get("layout", "primary") or None)
 
     def apply_wallpaper(self):
         try:

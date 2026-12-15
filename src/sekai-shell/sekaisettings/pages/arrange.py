@@ -5,6 +5,7 @@
 좌표는 Hyprland 와 같은 논리 픽셀 — 배율·회전을 반영한 크기.
 """
 import math
+import struct
 
 import gi
 gi.require_version("Gtk", "3.0")
@@ -18,13 +19,24 @@ H = 240            # 그림판 높이
 PAD = 24           # 그림판 가장자리 여백
 
 
+def _f32(v):
+    return struct.unpack("f", struct.pack("f", v))[0]
+
+
 def logical(m):
-    """Hyprland 모니터 항목 → 논리 크기 (배율·회전 반영)"""
+    """Hyprland 모니터 항목 → 논리 크기 (배율·회전 반영).
+    WorldLink(wlroots)는 wlr_output_effective_resolution 처럼 — 배율을 1/120 로 맞춘 32비트 실수로 나누고 **버린다**.
+    반올림하면 분수 배율에서 1 이 커서(2560 / 1.0667 = 2399.9998 → 합성기 2399, 여기 2400) 옆 모니터를 붙인 자리에
+    1픽셀 빈 줄이 생기고 거기서 커서가 못 건넌다. Hyprland 는 나누어떨어지는 배율만 받아 반올림과 같다"""
     s = m.get("scale") or 1.0
-    w, h = m.get("width", 0) / s, m.get("height", 0) / s
+    w, h = m.get("width", 0), m.get("height", 0)
     if int(m.get("transform", 0)) % 2:
         w, h = h, w
-    return int(round(w)), int(round(h))
+    from sekaishell import wlrctl
+    if wlrctl.active():
+        s = _f32(round(s * 120) / 120)
+        return int(_f32(w / s)), int(_f32(h / s))
+    return int(round(w / s)), int(round(h / s))
 
 
 def _overlap(a, b):
@@ -97,6 +109,66 @@ def _connected(mons):
                 seen.add(j)
                 todo.append(j)
     return len(seen) == len(mons)
+
+
+def _side(a, b):
+    """b 가 a 의 어느 쪽에 맞닿아 있나 — "right"·"left"·"below"·"above"·None (모서리만 닿은 건 None)"""
+    vert = a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"]
+    horz = a["x"] < b["x"] + b["w"] and b["x"] < a["x"] + a["w"]
+    if vert and b["x"] == a["x"] + a["w"]:
+        return "right"
+    if vert and b["x"] + b["w"] == a["x"]:
+        return "left"
+    if horz and b["y"] == a["y"] + a["h"]:
+        return "below"
+    if horz and b["y"] + b["h"] == a["y"]:
+        return "above"
+    return None
+
+
+def reflow(mons, name, new_w, new_h, anchor=None):
+    """name 모니터의 크기가 (new_w, new_h) 로 바뀔 때(회전·배율·해상도) 맞닿아 있던 모니터끼리 계속 맞닿게 —
+    윈도우처럼. anchor(주 모니터 — 바뀐 것이면 다른 것)는 제자리, 이웃은 차례로 그 옆에 붙인다 (원래 어긋난
+    만큼은 그대로, 맞닿은 변이 겹치게만). 예전엔 크기만 바뀌고 자리는 그대로여서, 왼쪽 모니터를 세로로 돌리면
+    가운데 틈이 생겨 커서가 못 건너갔다 (메인 PC, 2026-12-15).
+    mons: [{"name", "x", "y", "w", "h"}] 지금 배치(논리 좌표). 반환: {이름: (x, y)} — 왼쪽 위가 (0, 0)"""
+    old = {m["name"]: dict(m) for m in mons}
+    new = {k: dict(v) for k, v in old.items()}
+    if name not in new:
+        return {k: (v["x"], v["y"]) for k, v in old.items()}
+    new[name]["w"], new[name]["h"] = int(new_w), int(new_h)
+    if anchor not in new or anchor == name:
+        anchor = next((k for k in new if k != name), name)
+    placed, todo = {anchor}, [anchor]
+    while todo:
+        a = todo.pop(0)
+        for b in old:
+            if b in placed:
+                continue
+            side = _side(old[a], old[b])
+            if side is None:
+                continue
+            na, nb = new[a], new[b]
+            if side in ("right", "left"):
+                nb["x"] = na["x"] + na["w"] if side == "right" else na["x"] - nb["w"]
+                nb["y"] = _clamp(na["y"] + old[b]["y"] - old[a]["y"], na["y"] - nb["h"] + 1, na["y"] + na["h"] - 1)
+            else:
+                nb["y"] = na["y"] + na["h"] if side == "below" else na["y"] - nb["h"]
+                nb["x"] = _clamp(na["x"] + old[b]["x"] - old[a]["x"], na["x"] - nb["w"] + 1, na["x"] + na["w"] - 1)
+            placed.add(b)
+            todo.append(b)
+    lst = list(new.values())
+    # 그래도 겹치거나 떨어진 것은 가장 가까운 가장자리에 붙인다 (끌어 놓을 때와 같은 규칙)
+    for m in sorted(lst, key=lambda m: m["name"] == anchor):
+        if m["name"] == anchor:
+            continue
+        others = [o for o in lst if o is not m]
+        if any(_overlap(m, o) for o in others) or not _connected(lst):
+            pos = snap(m, others)
+            if pos is not None:
+                m["x"], m["y"] = pos
+    normalize(lst)
+    return {m["name"]: (m["x"], m["y"]) for m in lst}
 
 
 class ArrangeView(Gtk.Box):
@@ -289,6 +361,22 @@ class ArrangeView(Gtk.Box):
                 m["x"], m["y"] = pos[m["name"]]
         self.orig = {m["name"]: (m["x"], m["y"]) for m in self.mons}
         self._last = dict(self.orig)
+        self._changed()
+        self.area.queue_draw()
+
+    def set_monitors(self, hmons):
+        """모니터 크기(회전·배율·해상도)와 위치를 지금 것으로 — 예전엔 위치만 고쳐 회전해도 그림이 가로 그대로였다"""
+        by = {m.get("name"): m for m in hmons}
+        for m in self.mons:
+            h = by.get(m["name"])
+            if h is None:
+                continue
+            m["w"], m["h"] = logical(h)
+            m["x"], m["y"] = int(h.get("x", 0)), int(h.get("y", 0))
+            m["hm"] = h
+        self.orig = {m["name"]: (m["x"], m["y"]) for m in self.mons}
+        self._last = dict(self.orig)
+        self.view = None
         self._changed()
         self.area.queue_draw()
 

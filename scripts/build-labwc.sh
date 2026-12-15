@@ -14,7 +14,8 @@ P="$(dirname "$SELF")"
 BR="$P/buildroot-labwc"
 OUTDIR="$P/local/labwc-debs"
 CACHE="$P/cache"
-MIRROR="http://mirror.kakao.com/debian"
+# 미러 — 카카오가 동기화 중이면(파일 크기 불일치) MIRROR=http://deb.debian.org/debian 로 덮어쓴다 (2026-12-15)
+MIRROR="${MIRROR:-http://mirror.kakao.com/debian}"
 
 C_B=$'\033[1;36m'; C_0=$'\033[0m'
 say(){ printf '%s==>%s %s\n' "$C_B" "$C_0" "$*"; }
