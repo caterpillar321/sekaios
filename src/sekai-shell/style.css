@@ -23,7 +23,7 @@
 @define-color accent_hi mix(@accent, #ffffff, 0.22);
 @define-color on_accent mix(@accent, #000000, 0.82);/* 강조색 위 글자       */
 @define-color danger    #ff6b81;
-@define-color glass     alpha(@surface, 0.86);      /* 반투명 면 (뒤는 흐림) */
+@define-color glass     alpha(@surface, 0.75);      /* 반투명 면 (뒤는 흐림) — 0.86 은 어두운 바탕에서 거의 안 비쳤다 (12-15) */
 
 /* ── 기본 ─────────────────────────────────────────────────────── */
 * {
@@ -332,6 +332,29 @@ window.toast-stack {
     border-radius: 8px;
 }
 
+/* 시작 메뉴 다듬기 (2026-12-15) — 레일은 살짝 어둡게 칸을 나누고, 오른쪽 고정됨 아래에 최근 */
+.rail { background: alpha(#000000, 0.14); border-radius: 8px 0 0 8px; }
+.rail-me { margin-bottom: 2px; }
+/* 가운데(모든 앱)와 오른쪽 사이 세로 구분선, 오른쪽은 카드 둘 (고정됨 · 최근) */
+.tiles-col { border-left: 1px solid @line; }
+.menu-card {
+    background: alpha(@fg, 0.035);
+    border: 1px solid alpha(@fg, 0.06);
+    border-radius: 8px;
+    padding: 10px 6px 6px 6px;
+    margin: 0 0 12px 0;
+}
+.menu-card .section-title { margin: 0 6px 8px 6px; }
+.menu-card .tiles { margin: 0; }
+.recent-item {
+    background: transparent; background-image: none; border: none; box-shadow: none;
+    border-radius: 4px; padding: 7px 8px; margin: 0 0 1px 0; min-height: 0;
+}
+.recent-item:hover  { background: @hover; }
+.recent-item:active { background: @pressed; }
+.recent-name { font-size: 9.5pt; color: @fg; }
+.recent-sub  { font-size: 8.25pt; color: @text3; }
+.menu-empty  { font-size: 9pt; color: @text3; padding: 6px 8px; }
 .rail {
     padding: 12px 6px;
     border-right: 1px solid @line;
@@ -379,6 +402,8 @@ window.toast-stack {
     font-weight: 700;
     color: @text2;          /* 윈도우 11 처럼 글자색 — 강조색은 선택·켜짐 표시에만 */
     padding: 12px 10px 4px 10px;
+    margin-right: 8px;
+    border-bottom: 1px solid alpha(@fg, 0.07);   /* 글자 묶음이 보이게 */
 }
 
 .app-list, .app-list row { background: transparent; }

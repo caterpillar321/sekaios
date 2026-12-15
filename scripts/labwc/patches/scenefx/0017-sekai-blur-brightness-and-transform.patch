@@ -1,0 +1,43 @@
+diff --git a/render/fx_renderer/fx_pass.c b/render/fx_renderer/fx_pass.c
+index 7c8640e..fe87642 100644
+--- a/render/fx_renderer/fx_pass.c
++++ b/render/fx_renderer/fx_pass.c
+@@ -1015,11 +1015,13 @@ static struct fx_framebuffer *get_main_buffer_blur(struct fx_gles_render_pass *p
+ 	}
+ 	fx_options->blur_data = &blur_data;
+ 
++	// SekaiOS: 여기서 다루는 것은 화면 버퍼(이미 출력 방향으로 그려진 것)라 방향을 돌리지 않는다. 들어온 transform 은
++	//   투명도 마스크(셸 화면)의 방향이라, 돌린 출력(세로 모니터)에서 흐림 영역·표본 위치가 엉뚱하게 돌아갔다 —
++	//   그 탓에 세로 모니터에선 밝기·대비 단계가 빗나가 가로 모니터와 다르게 보였다 (2026-12-15)
++	fx_options->tex_options.base.transform = WL_OUTPUT_TRANSFORM_NORMAL;
+ 	pixman_region32_t damage;
+ 	pixman_region32_init(&damage);
+ 	pixman_region32_copy(&damage, fx_options->tex_options.base.clip);
+-	wlr_region_transform(&damage, &damage, fx_options->tex_options.base.transform,
+-			buffer_bounds.width, buffer_bounds.height);
+ 
+ 	wlr_region_expand(&damage, &damage, blur_data_calc_size(&blur_data));
+ 	// Make sure that the region doesn't expand past the buffer bounds
+diff --git a/render/fx_renderer/shaders/blur_effects.frag b/render/fx_renderer/shaders/blur_effects.frag
+index 4a96441..0471110 100644
+--- a/render/fx_renderer/shaders/blur_effects.frag
++++ b/render/fx_renderer/shaders/blur_effects.frag
+@@ -9,12 +9,13 @@ uniform float contrast;
+ uniform float saturation;
+ uniform float noise;
+ 
++// SekaiOS: 밝기는 곱한다 (Hyprland 의 blur brightness 와 같은 뜻). SceneFX 는 brightness-1 을 더해, Hyprland 기본값
++//   0.8172 를 그대로 쓰면 색에서 0.18 을 빼 어두운 바탕화면이 0 으로 잘려 흐림이 새까맸다 (셸 흐림이 불투명해 보임, 2026-12-15)
+ mat4 brightnessMatrix() {
+-	float b = brightness - 1.0;
+-	return mat4(1, 0, 0, 0,
+-				0, 1, 0, 0,
+-				0, 0, 1, 0,
+-				b, b, b, 1);
++	return mat4(brightness, 0, 0, 0,
++				0, brightness, 0, 0,
++				0, 0, brightness, 0,
++				0, 0, 0, 1);
+ }
+ 
+ mat4 contrastMatrix() {

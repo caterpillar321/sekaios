@@ -5,9 +5,11 @@
 #  layer-shell 로 화면 하단에 고정되고, Hyprland IPC 로
 #  창 목록·포커스 상태를 실시간으로 받아온다.
 # ═══════════════════════════════════════════════════════════════
-import gi, os, json, socket, subprocess, shlex, threading, time, sys, cairo
+import gi, os, json, math, re, socket, subprocess, shlex, threading, time, sys, cairo
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk, Gdk, GLib, Gio, Pango
+gi.require_version("PangoCairo", "1.0")
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Gtk, Gdk, GdkPixbuf, GLib, Gio, Pango, PangoCairo
 
 PANEL_HEIGHT = 48
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -882,8 +884,48 @@ class SearchMixin:
             pass
 
 
+def _display_name():
+    """계정의 표시 이름(GECOS 첫 칸) — 없으면 사용자 이름"""
+    import pwd
+    try:
+        pw = pwd.getpwuid(os.getuid())
+        return (pw.pw_gecos or "").split(",")[0].strip() or pw.pw_name
+    except KeyError:
+        return os.environ.get("USER", "user")
+
+
+def _ago(ts, now=None):
+    """'방금' · '5분 전' · '3시간 전' · '어제' · '4일 전' · '12월 3일'"""
+    now = time.time() if now is None else now
+    d = max(0, now - ts)
+    if d < 90:
+        return "방금"
+    if d < 3600:
+        return f"{int(d // 60)}분 전"
+    if d < 86400:
+        return f"{int(d // 3600)}시간 전"
+    if d < 2 * 86400:
+        return "어제"
+    if d < 7 * 86400:
+        return f"{int(d // 86400)}일 전"
+    t = time.localtime(ts)
+    return f"{t.tm_mon}월 {t.tm_mday}일"
+
+
+def _accent_rgb():
+    hx = (sekai_conf("appearance", "accent", "#39c5bb") or "#39c5bb").lstrip("#")
+    try:
+        return tuple(int(hx[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    except ValueError:
+        return (0x39 / 255, 0xc5 / 255, 0xbb / 255)
+
+
 class StartMenu(Gtk.Window, SearchMixin):
+    """시작 메뉴 — 왼쪽 레일(폴더·설정·계정·전원) · 가운데 모든 앱(검색) · 오른쪽 고정됨 + 최근.
+    오른쪽 아래가 늘 텅 비어 있었다 → 최근 연 파일·새로 설치한 앱을 위치·시각과 함께 (2026-12-15)"""
     W, H = 720, 600
+    RECENT_MAX = 5
+    PIN_ROWS_H = 258          # 고정됨 세 줄의 높이 (타일 한 줄 ≈ 86px)
 
     def __init__(self, hypr):
         super().__init__(type=Gtk.WindowType.TOPLEVEL)
@@ -957,7 +999,54 @@ class StartMenu(Gtk.Window, SearchMixin):
         self.power_btn = rail_btn(["system-shutdown-symbolic", "system-shutdown"],
                                   "전원", self._toggle_power, "rail-power")
         rail.pack_end(self.power_btn, False, False, 0)
+        # 계정 — 사진(~/.face) 또는 이름 첫 글자, 누르면 설정 › 계정
+        me = Gtk.Button()
+        me.get_style_context().add_class("rail-btn")
+        me.get_style_context().add_class("rail-me")
+        me.set_tooltip_text(f"{_display_name()} — 계정 설정")
+        me.add(self._avatar(26))
+        me.connect("clicked", lambda *_: self._run(["sekai-settings", "--page=account"]))
+        rail.pack_end(me, False, False, 2)
         return rail
+
+    def _avatar(self, size):
+        """계정 사진(~/.face) — 없으면 강조색 동그라미에 이름 첫 글자"""
+        area = Gtk.DrawingArea()
+        area.set_size_request(size, size)
+        area.set_halign(Gtk.Align.CENTER)
+        area.set_valign(Gtk.Align.CENTER)
+        pb = None
+        face = os.path.expanduser("~/.face")
+        if os.path.isfile(face):
+            try:
+                pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(face, size * 2, size * 2, True)
+            except GLib.Error:
+                pb = None
+        name = _display_name()
+
+        def draw(w, cr):
+            a = w.get_allocation()
+            d = min(a.width, a.height)
+            cr.arc(a.width / 2, a.height / 2, d / 2, 0, 2 * math.pi)
+            cr.clip()
+            if pb is not None:
+                sc = d / min(pb.get_width(), pb.get_height())
+                cr.scale(sc, sc)
+                Gdk.cairo_set_source_pixbuf(cr, pb, (a.width / sc - pb.get_width()) / 2,
+                                            (a.height / sc - pb.get_height()) / 2)
+                cr.paint()
+                return False
+            cr.set_source_rgb(*_accent_rgb())
+            cr.paint()
+            lay = w.create_pango_layout((name[:1] or "?").upper())
+            lay.set_font_description(Pango.FontDescription.from_string(f"Sans Bold {max(8, int(d * 0.42))}px"))
+            tw, th = lay.get_pixel_size()
+            cr.set_source_rgb(0.06, 0.07, 0.08)
+            cr.move_to((a.width - tw) / 2, (a.height - th) / 2)
+            PangoCairo.show_layout(cr, lay)
+            return False
+        area.connect("draw", draw)
+        return area
 
     # ── 가운데: 모든 앱 ──────────────────────────────────
     def _build_applist(self):
@@ -993,21 +1082,44 @@ class StartMenu(Gtk.Window, SearchMixin):
 
     # ── 우측: 고정 타일 ──────────────────────────────────
     def _build_tiles(self):
+        """오른쪽 — 고정됨·최근을 각각 옅은 카드로 묶는다 (따로 흩어져 보였다, 2026-12-15)"""
         col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         col.get_style_context().add_class("tiles-col")
 
-        lbl = Gtk.Label(label="고정됨", xalign=0)
-        lbl.get_style_context().add_class("section-title")
-        col.pack_start(lbl, False, False, 0)
+        def card(title):
+            c = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            c.get_style_context().add_class("menu-card")
+            lbl = Gtk.Label(label=title, xalign=0)
+            lbl.get_style_context().add_class("section-title")
+            c.pack_start(lbl, False, False, 0)
+            return c
 
+        pins = card("고정됨")
         self.flow = Gtk.FlowBox()
         self.flow.get_style_context().add_class("tiles")
         self.flow.set_selection_mode(Gtk.SelectionMode.NONE)
         self.flow.set_min_children_per_line(3)
         self.flow.set_max_children_per_line(3)
         self.flow.set_homogeneous(True)
-        col.pack_start(self.flow, False, False, 0)
+        self.flow.set_valign(Gtk.Align.START)
+        # 세 줄까지는 그대로, 넘치면 이 카드 안에서만 스크롤 — 예전엔 고정한 앱이 많으면 카드가 늘어나
+        #   최근 칸을 밀어내고 메뉴가 화면 밖으로 커졌다
+        pin_scroll = Gtk.ScrolledWindow()
+        pin_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        pin_scroll.set_propagate_natural_height(True)
+        pin_scroll.set_max_content_height(self.PIN_ROWS_H)
+        pin_scroll.add(self.flow)
+        pins.pack_start(pin_scroll, False, False, 0)
+        col.pack_start(pins, False, False, 0)
 
+        recent = card("최근")
+        self.recent = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        recent.pack_start(self.recent, False, False, 0)
+        self.recent_empty = Gtk.Label(label="파일을 열거나 앱을 설치하면\n여기에 보여요", xalign=0)
+        self.recent_empty.get_style_context().add_class("menu-empty")
+        self.recent_empty.set_no_show_all(True)
+        recent.pack_start(self.recent_empty, False, False, 0)
+        col.pack_start(recent, True, True, 0)
         return col
 
     def _build_power(self):
@@ -1101,6 +1213,7 @@ class StartMenu(Gtk.Window, SearchMixin):
         self.search.set_text("")
         self.refill()
         self.fill_tiles()
+        self.fill_recent()
         self.power_box.hide()
         self.catcher.show_all()
         self.show_all()
@@ -1157,6 +1270,78 @@ class StartMenu(Gtk.Window, SearchMixin):
             btn.connect("button-press-event", lambda _w, ev, a=app: self._app_menu(a, ev))
             self.flow.add(btn)
         self.flow.show_all()
+
+
+    # ── 오른쪽 아래: 최근 ───────────────────────────────
+    @staticmethod
+    def _place(path):
+        """파일이 있는 곳을 짧게 — 사진·문서·다운로드·바탕 화면·음악·동영상, 아니면 폴더 이름"""
+        parent = os.path.dirname(path.rstrip("/"))
+        for kind, name in ((GLib.UserDirectory.DIRECTORY_PICTURES, "사진"),
+                           (GLib.UserDirectory.DIRECTORY_DOCUMENTS, "문서"),
+                           (GLib.UserDirectory.DIRECTORY_DOWNLOAD, "다운로드"),
+                           (GLib.UserDirectory.DIRECTORY_DESKTOP, "바탕 화면"),
+                           (GLib.UserDirectory.DIRECTORY_MUSIC, "음악"),
+                           (GLib.UserDirectory.DIRECTORY_VIDEOS, "동영상")):
+            d = GLib.get_user_special_dir(kind)
+            if d and (parent == d or parent.startswith(d.rstrip("/") + "/")):
+                return name
+        if parent == os.path.expanduser("~"):
+            return "홈"
+        return os.path.basename(parent) or parent
+
+    def _recent_items(self):
+        """최근 연 파일 + 사흘 안에 새로 생긴 앱 — 새것부터. 새 앱이 한꺼번에 대여섯 개 넘으면(새 설치·큰 업데이트) 빼고"""
+        items = [("file", ts, {"name": os.path.basename(p.rstrip("/")) or p, "path": p, "dir": os.path.isdir(p)})
+                 for p, ts in search.recent_files_timed(self.RECENT_MAX)]
+        now, fresh = time.time(), []
+        for a in self.apps:
+            try:
+                ts = os.stat(a["path"]).st_mtime
+            except (OSError, KeyError):
+                continue
+            if now - ts < 3 * 86400:
+                fresh.append(("app", ts, a))
+        if len(fresh) <= 5:
+            items += fresh
+        items.sort(key=lambda x: x[1], reverse=True)
+        return items[:self.RECENT_MAX]
+
+    def fill_recent(self):
+        for c in self.recent.get_children():
+            c.destroy()
+        items = self._recent_items()
+        for kind, ts, item in items:
+            btn = Gtk.Button()
+            btn.get_style_context().add_class("recent-item")
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            if kind == "file":
+                row.pack_start(self._file_icon(item, 28), False, False, 0)
+                sub = f"{self._place(item['path'])} · {_ago(ts)}"
+            else:
+                row.pack_start(icon_image(item["icon"], 28), False, False, 0)
+                sub = f"새로 설치됨 · {_ago(ts)}"
+            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            col.set_valign(Gtk.Align.CENTER)
+            n = Gtk.Label(label=item["name"], xalign=0)
+            n.set_ellipsize(Pango.EllipsizeMode.MIDDLE if kind == "file" else Pango.EllipsizeMode.END)
+            n.get_style_context().add_class("recent-name")
+            d = Gtk.Label(label=sub, xalign=0)
+            d.set_ellipsize(Pango.EllipsizeMode.END)
+            d.get_style_context().add_class("recent-sub")
+            col.pack_start(n, False, False, 0)
+            col.pack_start(d, False, False, 0)
+            row.pack_start(col, True, True, 0)
+            btn.add(row)
+            if kind == "file":
+                btn.set_tooltip_text(item["path"])
+                btn.connect("clicked", lambda _w, it=item: self._open_file(it))
+            else:
+                btn.set_tooltip_text(item["name"])
+                btn.connect("clicked", lambda _w, a=item: (self.close(), launch(a)))
+            self.recent.pack_start(btn, False, False, 0)
+        self.recent.show_all()
+        self.recent_empty.set_visible(not items)
 
 
 class SearchFlyout(Gtk.Window, SearchMixin):
@@ -2631,7 +2816,7 @@ def main():
             #   사용자가 "투명 효과"를 끈 때. 반투명만 남으면 메뉴 뒤 바탕화면 아이콘·글자가 또렷이 비쳐
             #   메뉴 글자와 겹친다 — 불투명하게 (윈도우도 투명 효과를 끄면 불투명). 예전엔 0.97 이라
             #   바탕화면 무늬가 희미하게 비쳐 "반투명"으로 보였다 (2026-11-19 HalBae, 흐림을 끈 옛 내장 그래픽)
-            body = body.replace("alpha(@surface, 0.86)", "@surface")
+            body = re.sub(r"(@define-color\s+glass\s+)alpha\(@surface,\s*[0-9.]+\)", r"\1@surface", body)
         user = os.path.expanduser("~/.config/sekai/panel.css")
         if os.path.exists(user):
             with open(user, encoding="utf-8") as f:

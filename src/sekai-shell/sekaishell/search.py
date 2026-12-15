@@ -880,6 +880,38 @@ def recent_files(limit=200):
     return out
 
 
+def _iso_ts(text):
+    """recently-used.xbel 의 시각(2026-12-15T10:00:00.123456Z) → 초"""
+    import calendar
+    try:
+        return calendar.timegm(time.strptime(text.split(".")[0].rstrip("Z"), "%Y-%m-%dT%H:%M:%S"))
+    except (ValueError, AttributeError):
+        return 0.0
+
+
+def recent_files_timed(limit=6):
+    """최근 연 파일과 그 시각 [(경로, 초)] — 새것부터, 지금 있는 것만 (시작 메뉴의 '최근')"""
+    try:
+        root = ET.parse(RECENT_FILE).getroot()
+    except (OSError, ET.ParseError):
+        return []
+    items = []
+    for b in root.iter("bookmark"):
+        href = b.get("href") or ""
+        if href.startswith("file://"):
+            ts = _iso_ts(b.get("visited") or b.get("modified") or b.get("added") or "")
+            items.append((ts, urllib.parse.unquote(urllib.parse.urlsplit(href).path)))
+    items.sort(reverse=True)
+    out, seen = [], set()
+    for ts, path in items:
+        if path not in seen and os.path.exists(path):
+            seen.add(path)
+            out.append((path, ts))
+            if len(out) >= limit:
+                break
+    return out
+
+
 def build_index(roots):
     """최근 파일 + 사용자 폴더 (숨김 제외, 깊이·개수·시간 상한). 얕은 것부터 (상한에 걸려도 가까운 것은 남게)"""
     out, seen = [], set()
