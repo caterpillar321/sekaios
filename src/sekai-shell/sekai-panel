@@ -1204,8 +1204,9 @@ class StartMenu(Gtk.Window, SearchMixin):
         cr.rectangle(0, 0, rail_w, h)
         cr.clip()
 
-        def band(kind, k1, k2, col, shadow=True):
-            """kind '/' : x + y 가 k1..k2 인 띠, '\\' : y - x 가 k1..k2 인 띠 (화면 좌표, y 는 아래로)"""
+        def band(kind, k1, k2, col, shadow=True, edge=False):
+            """45° 종이 띠 — '/' 는 x + y 가, '\\' 는 y - x 가 k1..k2 인 띠 (y 는 아래로). 한 띠 안에서
+            굵기·각도는 일정하고, 띠마다 굵기·간격·높이만 달리해 불규칙하게 (기울기·굵기가 변하면 이상하다, 12-15)"""
             def poly(c1, c2):
                 if kind == "/":
                     cr.move_to(c1, 0)
@@ -1219,16 +1220,24 @@ class StartMenu(Gtk.Window, SearchMixin):
                     cr.line_to(h, c1 + h)
                 cr.close_path()
             if shadow:
-                cr.set_source_rgba(0, 0, 0, 0.12)            # 종이 밑그림자 — 위쪽 가장자리를 따라
-                poly(k1 - 5, k1)
-                cr.fill()
+                # 종이 밑그림자 — 위쪽 가장자리에서 부드럽게 퍼지게 (딱딱한 5px 검정 띠는 스티커 같았다)
+                for d, al in ((9, 0.025), (6, 0.035), (3, 0.05)):
+                    cr.set_source_rgba(0, 0, 0, al)
+                    poly(k1 - d, k1)
+                    cr.fill()
             cr.set_source_rgba(*col)
             poly(k1, k2)
             cr.fill()
-        y0 = h * 0.60                                       # 두 띠가 만나는 높이
-        band("\\", y0 - 40, y0 - 8, (*rgb, 0.10))
-        band("/", y0 + 18, y0 + 58, (*rgb, 0.13))
-        band("/", y0 + 70, y0 + 82, (1, 1, 1, 0.04), shadow=False)
+            if edge:
+                cr.set_source_rgba(1, 1, 1, 0.07)            # 오린 종이 단면 — 위쪽 가장자리 1px
+                poly(k1, k1 + 1.2)
+                cr.fill()
+        pink = (1.0, 0.42, 0.616)                            # 로고 별의 분홍 (#ff6b9d) — 가는 띠 하나에만
+        band("\\", h * 0.37, h * 0.37 + 84, (*rgb, 0.11), edge=True)   # 굵게 내려가는 띠
+        band("\\", h * 0.63, h * 0.63 + 22, (*rgb, 0.08))              # 가는 띠
+        band("/", h * 0.66, h * 0.66 + 52, (*rgb, 0.18), edge=True)     # 그 위로 오르는 주인공 띠
+        band("/", h * 0.84, h * 0.84 + 8, (*pink, 0.30))                # 분홍 가는 띠
+        band("/", h * 1.02, h * 1.02 + 96, (*rgb, 0.12), edge=True)     # 아래 끝 넓은 띠
         cr.restore()
         if ok2:
             rounded(0.5)
