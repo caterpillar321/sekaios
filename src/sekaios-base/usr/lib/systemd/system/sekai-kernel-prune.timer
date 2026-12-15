@@ -1,0 +1,9 @@
+[Unit]
+Description=SekaiOS 오래된 커널 정리 — 부팅 10분 뒤
+
+[Timer]
+OnBootSec=10min
+Unit=sekai-kernel-prune.service
+
+[Install]
+WantedBy=timers.target

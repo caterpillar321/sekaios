@@ -1,0 +1,11 @@
+[Unit]
+Description=SekaiOS 오래된 커널 정리 (/boot 가 가득 차지 않게)
+# 터미널의 apt 로 커널을 올린 경우도 — 부팅 뒤 한 번 (sekai-update 는 업데이트 때 직접 부른다)
+ConditionPathExists=/usr/bin/apt-get
+After=multi-user.target
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+ExecStart=/usr/libexec/sekai/sekai-kernel-prune

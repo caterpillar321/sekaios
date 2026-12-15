@@ -1,0 +1,54 @@
+#!/bin/bash
+# SekaiOS — 오래된 커널 정리 (/boot 가 가득 차 새 커널의 부팅 이미지를 못 만들던 것)
+#
+#   /boot 는 1GB 이고 NVIDIA 가 든 부팅 이미지는 하나에 100~200MB 라, 커널이 너댓 판 쌓이면 다음 커널의
+#   update-initramfs 가 실패하고 dpkg 가 반쯤 설정된 채 남았다 (subone 12-07 · Z97 12-11 · 메인 PC 12-15).
+#   데비안은 옛 커널을 "자동으로 지워도 됨"으로만 표시하고 지우지는 않는다 (apt autoremove 를 사람이 해야 한다).
+#
+#   남기는 것: 지금 도는 커널 + 가장 새 커널. 둘이 같으면 그 바로 전 판 하나 (부팅이 안 될 때 고를 예비).
+#   나머지 linux-image-<판> 과 그 판의 linux-headers-<판> 을 지운다. 메타 꾸러미(linux-image-amd64)는 건드리지 않는다.
+#
+#   부르는 곳: sekai-update (업데이트 전 — 새 커널 자리를 먼저 비운다, 후 — 정리), sekai-kernel-prune.timer (부팅 10분 뒤 —
+#   터미널의 apt 로 올린 경우). --dry-run 이면 지울 목록만 찍는다.
+set -u
+DRY=0
+[ "${1:-}" = "--dry-run" ] && DRY=1
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
+
+running=$(uname -r)
+flavor=${running##*-}                                   # 6.12.118+deb13-amd64 → amd64
+
+# 설치된(ii) 커널 이미지 판 — 같은 종류(amd64 등)만, 새것부터
+mapfile -t vers < <(dpkg-query -W -f='${Package} ${db:Status-Abbrev}\n' 'linux-image-[0-9]*' 2>/dev/null \
+    | awk -v f="-$flavor" '$2 ~ /^[ih]i/ && $1 ~ (f "$") { sub(/^linux-image-/, "", $1); print $1 }' \
+    | linux-version sort --reverse 2>/dev/null)
+[ "${#vers[@]}" -gt 0 ] || exit 0
+
+keep=("$running" "${vers[0]}")
+if [ "${vers[0]}" = "$running" ]; then
+    for v in "${vers[@]:1}"; do keep+=("$v"); break; done      # 예비 하나
+fi
+
+drop=()
+for v in "${vers[@]}"; do
+    case " ${keep[*]} " in *" $v "*) continue ;; esac
+    drop+=("linux-image-$v")
+    if dpkg-query -W -f='${db:Status-Abbrev}' "linux-headers-$v" 2>/dev/null | grep -q '^[ih]i'; then
+        drop+=("linux-headers-$v")
+    fi
+done
+[ "${#drop[@]}" -gt 0 ] || exit 0
+
+if [ "$DRY" = 1 ]; then
+    printf '%s\n' "${drop[@]}"
+    exit 0
+fi
+[ "$(id -u)" -eq 0 ] || { echo "sekai-kernel-prune: root 로 실행하세요" >&2; exit 1; }
+
+logger -t sekai-kernel-prune "남김: ${keep[*]} · 지움: ${drop[*]}" 2>/dev/null || true
+# 다른 설치가 돌고 있으면 기다리지 않고 다음 기회에 (잠금을 오래 잡지 않는다)
+apt-get -y -q -o DPkg::Lock::Timeout=30 purge "${drop[@]}" >/dev/null 2>&1
+rc=$?
+# 가득 차서 반쯤 설정된 채 남은 새 커널이 있으면 이제 공간이 생겼으니 마저
+dpkg --configure -a >/dev/null 2>&1 || true
+exit $rc

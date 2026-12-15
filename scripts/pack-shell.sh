@@ -465,6 +465,8 @@ if [ "$1" = "configure" ]; then
     systemctl enable sekai-bootcheck.service sekai-bootok.timer >/dev/null 2>&1 || true
     # 드라이브 최적화 — btrfs 면 한 달에 한 번 데이터 검사 (ext4 면 조건이 맞지 않아 지나간다)
     systemctl enable sekai-scrub.timer >/dev/null 2>&1 || true
+    # 오래된 커널 정리 — 부팅 10분 뒤 (터미널의 apt 로 커널을 올린 경우. sekai-update 는 업데이트 때 직접 부른다)
+    systemctl enable sekai-kernel-prune.timer >/dev/null 2>&1 || true
     # 지난번 커널 패닉 기록 확인 (pstore) — 로그인하면 패널이 알린다. 패닉 뒤 자동 재시작은 sysctl.d/60-sekai-panic.conf
     systemctl enable sekai-crashcheck.service >/dev/null 2>&1 || true
     # 내장 드라이브를 켤 때마다 /mnt/<문자> 에 (윈도우의 C: · D: — 윈도우 시스템·리눅스는 읽기 전용부터) — sekai-drives
