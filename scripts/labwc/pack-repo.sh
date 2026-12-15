@@ -45,6 +45,13 @@ WL_REV=$(printf '%s' "$LABWC_VER" | sed -n 's/.*sekai\([0-9]\+\)$/\1/p')
 [ -n "$WL_REV" ] || { echo "E: worldlink 리비전을 못 읽음 ($LABWC_VER)"; exit 1; }
 META_VER="0.1.3+wl${WL_REV}-sekai1"
 say "메타 패키지 sekai-labwc $META_VER"
+# 같은 판을 이미 게시했으면 그 파일을 그대로 — 다시 묶으면 파일 시각만 달라도 해시가 바뀌어 build-repo 의
+#   "같은 판, 다른 내용" 검사에 걸렸다 (SceneFX 만 올린 2026-12-15)
+if [ -f "$P/repo/pool/main/sekai-labwc_${META_VER}_all.deb" ]; then
+    cp -a "$P/repo/pool/main/sekai-labwc_${META_VER}_all.deb" "$PKGDIR/"
+    say "  이미 게시한 판 — 그대로 씀"
+    exit 0
+fi
 ST=$(mktemp -d)
 trap 'rm -rf "$ST"' EXIT
 mkdir -p "$ST/DEBIAN" "$ST/usr/share/doc/sekai-labwc"

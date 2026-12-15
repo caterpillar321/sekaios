@@ -950,6 +950,8 @@ class StartMenu(Gtk.Window, SearchMixin):
 
         root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         root.get_style_context().add_class("menu-root")
+        root.get_style_context().add_class("menu-decorated")
+        root.connect("draw", self._draw_root)        # 유리 바탕 + 오른쪽 아래 종이 띠 (자식들은 그 위에)
         self.add(root)
 
         root.pack_start(self._build_rail(), False, False, 0)
@@ -1172,6 +1174,52 @@ class StartMenu(Gtk.Window, SearchMixin):
             self.power_box.popdown()
         else:
             self.power_box.popup()
+
+    def _draw_root(self, widget, cr):
+        """메뉴 바탕 — CSS 의 유리색·테두리를 그대로 칠하고, 오른쪽 아래에 45° 종이 띠 셋을 옅게
+        (설정 › 시스템 정보 머리 카드와 같은 그림). 삭막하다는 말에 살짝만 (2026-12-15)"""
+        w, h = widget.get_allocated_width(), widget.get_allocated_height()
+        ctx = widget.get_style_context()
+        ok, glass = ctx.lookup_color("glass")
+        ok2, line = ctx.lookup_color("line")
+        r = 8
+
+        def rounded(inset):
+            cr.new_sub_path()
+            cr.arc(w - r - inset, r + inset, r, -math.pi / 2, 0)
+            cr.arc(w - r - inset, h - r - inset, r, 0, math.pi / 2)
+            cr.arc(r + inset, h - r - inset, r, math.pi / 2, math.pi)
+            cr.arc(r + inset, r + inset, r, math.pi, 1.5 * math.pi)
+            cr.close_path()
+        cr.save()
+        rounded(0)
+        cr.set_source_rgba(glass.red, glass.green, glass.blue, glass.alpha) if ok else cr.set_source_rgba(0.12, 0.12, 0.14, 0.75)
+        cr.fill_preserve()
+        cr.clip()
+        rgb = _accent_rgb()
+        for x0, width, col in ((0.70, 0.10, (*rgb, 0.07)), (0.80, 0.06, (1, 1, 1, 0.025)), (0.86, 0.10, (*rgb, 0.10))):
+            a, b = w * x0, w * (x0 + width)
+            cr.set_source_rgba(0, 0, 0, 0.10)               # 종이 밑그림자
+            cr.move_to(a - 5, h)
+            cr.line_to(a - 5 + h, 0)
+            cr.line_to(a + h, 0)
+            cr.line_to(a, h)
+            cr.close_path()
+            cr.fill()
+            cr.set_source_rgba(*col)
+            cr.move_to(a, h)
+            cr.line_to(a + h, 0)
+            cr.line_to(b + h, 0)
+            cr.line_to(b, h)
+            cr.close_path()
+            cr.fill()
+        cr.restore()
+        if ok2:
+            rounded(0.5)
+            cr.set_line_width(1)
+            cr.set_source_rgba(line.red, line.green, line.blue, line.alpha)
+            cr.stroke()
+        return False
 
     def _draw_mark(self, widget, cr):
         a = widget.get_allocation()

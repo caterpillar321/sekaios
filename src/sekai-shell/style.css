@@ -334,6 +334,8 @@ window.toast-stack {
 
 /* 시작 메뉴 다듬기 (2026-12-15) — 레일은 살짝 어둡게 칸을 나누고, 오른쪽 고정됨 아래에 최근 */
 .rail { background: alpha(#000000, 0.14); border-radius: 8px 0 0 8px; }
+/* 바탕·테두리는 StartMenu._draw_root 가 직접 (그 위에 종이 띠) — CSS 로 또 칠하면 띠가 가려진다 */
+.menu-root.menu-decorated { background: transparent; border-color: transparent; }
 .rail-me { margin-bottom: 2px; }
 /* 가운데(모든 앱)와 오른쪽 사이 세로 구분선, 오른쪽은 카드 둘 (고정됨 · 최근) */
 .tiles-col { border-left: 1px solid @line; }
