@@ -98,23 +98,51 @@ def app_units():
         head = line.split(": /", 1)[0]
         owners.update(p.strip().split(":")[0] for p in head.split(","))
     system = system_packages()
-    res = subprocess.run(["dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Package}\t${source:Package}\t${Version}\n"],
+    res = subprocess.run(["dpkg-query", "-W",
+                          "-f=${db:Status-Abbrev}\t${Package}\t${source:Package}\t${Version}\t${Depends}\n"],
                          capture_output=True, text=True, env=ENV)
-    src_of, members = {}, {}
+    src_of, members, exact = {}, {}, {}
     for line in res.stdout.splitlines():
         f = line.split("\t")
-        if len(f) == 4 and f[0].startswith("ii"):
+        if len(f) == 5 and f[0].startswith("ii"):
             src_of[f[1]] = f[2]
             members.setdefault(f[2], {})[f[1]] = f[3]
+            exact[f[1]] = _exact_deps(f[4])
     units = {}
     for app in owners:
         if app not in src_of or app in system or app.startswith(("sekai-", "sekaios-")):
             continue
-        unit = sorted(members[src_of[app]].items())
-        if any(p in system for p, _v in unit):
-            continue                            # 시스템 패키지와 같은 소스 — 따로 올릴 수 없다
+        unit = dict(members[src_of[app]])
+        # 판을 딱 맞춰야 하는(이름 (= 판)) 의존은 같은 묶음 — 따로 올리면 깨진다고 꾸러미가 말하는 것.
+        #   nordvpn-gui 는 nordvpn (= 6.2.0) 을 요구하는데 둘의 소스가 달라, 시작 메뉴 아이콘이 없는 nordvpn(서비스)이
+        #   시스템으로 갈리고 GUI 를 묶으면 지워지게 되어 둘 다 시스템 업데이트로 넘어갔다 (2026-12-16)
+        todo = list(unit)
+        while todo:
+            for dep in exact.get(todo.pop(), ()):
+                if dep in unit or dep not in src_of:
+                    continue
+                for m, v in members[src_of[dep]].items():
+                    if m not in unit:
+                        unit[m] = v
+                        todo.append(m)
+        unit = sorted(unit.items())
+        if any(p in system or p.startswith(("sekai-", "sekaios-")) for p, _v in unit):
+            continue                            # 시스템 패키지와 묶인다 — 따로 올릴 수 없다
         units[app] = unit
     return units
+
+
+def _exact_deps(depends):
+    """Depends 줄에서 대안 없이 판을 딱 맞춘 것(이름 (= 판))의 이름들"""
+    out = []
+    for part in depends.split(","):
+        part = part.strip()
+        if not part or "|" in part:
+            continue
+        m = re.match(r"^([a-z0-9][a-z0-9+.-]*)(?::[a-z0-9-]+)?\s*\(\s*=\s*[^)]+\)", part)
+        if m:
+            out.append(m.group(1))
+    return out
 
 
 # ── NVIDIA 드라이버 보류 ─────────────────────────────────
