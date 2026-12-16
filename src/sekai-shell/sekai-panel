@@ -926,7 +926,7 @@ class StartMenu(Gtk.Window, SearchMixin):
     오른쪽 아래가 늘 텅 비어 있었다 → 최근 연 파일·새로 설치한 앱을 위치·시각과 함께 (2026-12-15)"""
     W, H = 720, 600
     RECENT_MAX = 5
-    PIN_ROWS_H = 258          # 고정됨 세 줄의 높이 (타일 한 줄 ≈ 86px)
+    PIN_ROWS_H = 270          # 고정됨 세 줄 높이의 어림값 — 실제로는 fill_tiles 가 타일 높이로 잰다
 
     def __init__(self, hypr):
         super().__init__(type=Gtk.WindowType.TOPLEVEL)
@@ -1112,17 +1112,20 @@ class StartMenu(Gtk.Window, SearchMixin):
         self.tile_drag = Reorder(self.flow, self._tile_items, self._tile_move, self._tile_done)
         # 세 줄까지는 그대로, 넘치면 이 카드 안에서만 스크롤 — 예전엔 고정한 앱이 많으면 카드가 늘어나
         #   최근 칸을 밀어내고 메뉴가 화면 밖으로 커졌다
-        pin_scroll = Gtk.ScrolledWindow()
+        pin_scroll = self.pin_scroll = Gtk.ScrolledWindow()
         pin_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         pin_scroll.set_propagate_natural_height(True)
-        pin_scroll.set_max_content_height(self.PIN_ROWS_H)
+        pin_scroll.set_max_content_height(self.PIN_ROWS_H)   # 첫 채우기 전 어림값 — fill_tiles 가 실제 높이로
         pin_scroll.add(self.flow)
         pins.pack_start(pin_scroll, False, False, 0)
         col.pack_start(pins, False, False, 0)
 
         recent = card("최근")
         self.recent = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        recent.pack_start(self.recent, False, False, 0)
+        rscroll = Gtk.ScrolledWindow()          # 남는 자리만 — 고정됨이 세 줄이면 최근은 제 안에서 스크롤
+        rscroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        rscroll.add(self.recent)
+        recent.pack_start(rscroll, True, True, 0)
         self.recent_empty = Gtk.Label(label="파일을 열거나 앱을 설치하면\n여기에 보여요", xalign=0)
         self.recent_empty.get_style_context().add_class("menu-empty")
         self.recent_empty.set_no_show_all(True)
@@ -1351,6 +1354,19 @@ class StartMenu(Gtk.Window, SearchMixin):
             self.tile_drag.attach(btn)
             self.flow.add(btn)
         self.flow.show_all()
+        # 세 줄 높이를 실제 배치로 — 258 로 박아 두었더니 셋째 줄 이름이 잘렸다 (메인 PC, 12-16).
+        #   줄 높이가 모두 같으니(homogeneous) 이 폭에서 FlowBox 가 원하는 전체 높이를 줄 수로 나눠 세 줄만큼
+        n = len(self.flow.get_children())
+        if n:
+            rows = -(-n // 3)
+            w = self.flow.get_allocated_width()
+            w = w if w > 1 else 300
+            _min, nat = self.flow.get_preferred_height_for_width(w)
+            h = nat if rows <= 3 else int(nat * 3 / rows + 0.5)
+            # 최소도 같이 — 최근 카드가 자리를 먼저 가져가 이 칸이 229 로 눌려 셋째 줄 이름이 잘렸다 (255 필요, 메인 PC 12-16).
+            #   모자라는 쪽은 최근 목록이 제 안에서 스크롤한다
+            self.pin_scroll.set_min_content_height(h)
+            self.pin_scroll.set_max_content_height(h)
 
 
     # 고정됨 끌어서 순서 바꾸기
