@@ -58,6 +58,15 @@ export XMODIFIERS=@im=ibus          # XWayland(X11) 앱
 #   경고 알림을 띄우고, Wayland 경로와 겹친다.
 export QT_IM_MODULES="wayland;ibus"
 
+# GTK3 파일 고르기 창 손보기 (sekai-gtk-module) — 목록 빈 곳을 누르면 고름을 풀고 이름 칸으로, [저장] 이 폴더로
+#   들어가 버리지 않게. 꾸러미가 있을 때만 (없는 모듈 이름은 GTK 가 앱마다 경고를 찍는다)
+if [ -e /usr/lib/x86_64-linux-gnu/gtk-3.0/modules/libsekai-filechooser.so ]; then
+    case ":${GTK_MODULES:-}:" in
+        *:sekai-filechooser:*) ;;
+        *) export GTK_MODULES="${GTK_MODULES:+$GTK_MODULES:}sekai-filechooser" ;;
+    esac
+fi
+
 # (로그인 화면이 같은 해상도·주 디스플레이로 뜨게 알리는 것은 아래 write_hypr_fragment 가 한다 —
 #  store.publish_display. 누구나 쓰는 폴더라 셸 리디렉션으로 쓰지 않는다: 남이 둔 FIFO 에 막힌다)
 

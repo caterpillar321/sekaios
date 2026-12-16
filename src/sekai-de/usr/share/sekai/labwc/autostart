@@ -6,10 +6,11 @@ touch "$XDG_RUNTIME_DIR/sekai-session.up"
 python3 -c 'from sekaishell.store import Store; s = Store(); s.apply_display(); s.center_cursor()'
 # GTK_IM_MODULE 도 넘긴다 — 세션 앱은 im-config(/etc/profile.d/im-config_wayland.sh)가 넣은 ibus 모듈로 한글을 치는데,
 #   systemd 가 띄우는 파일 고르기 포털(xdg-desktop-portal-gtk)만 이 값이 없어 Wayland 입력 경로를 탔고, 브라우저 같은 부모 창이
-#   붙은 저장 창에서는 그 경로가 끊겨 한/영이 안 먹었다 (2026-12-16, VM 에서 Chromium 저장 창으로 재현·확인)
+#   붙은 저장 창에서는 그 경로가 끊겨 한/영이 안 먹었다 (2026-12-16, VM 에서 Chromium 저장 창으로 재현·확인).
+#   GTK_MODULES(sekai-session 이 정한 파일 고르기 창 손보기)도 같은 까닭으로 포털에 넘긴다
 export GTK_IM_MODULE="${GTK_IM_MODULE:-ibus}"
 dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE \
-    XDG_SESSION_DESKTOP LANG LANGUAGE XMODIFIERS GTK_IM_MODULE QT_IM_MODULES XDG_CONFIG_DIRS XDG_DATA_DIRS
+    XDG_SESSION_DESKTOP LANG LANGUAGE XMODIFIERS GTK_IM_MODULE GTK_MODULES QT_IM_MODULES XDG_CONFIG_DIRS XDG_DATA_DIRS
 systemctl --user stop graphical-session.target xdg-desktop-portal.service xdg-desktop-portal-gtk.service xdg-desktop-portal-wlr.service
 systemctl --user start sekai-session.target
 ibus start --type wayland &

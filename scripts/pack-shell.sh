@@ -127,7 +127,7 @@ Depends: python3, python3-gi, python3-gi-cairo, gir1.2-gtk-3.0,
  gir1.2-gtklayershell-0.1, worldlink, kitty, foot, fuzzel,
  adwaita-icon-theme, papirus-icon-theme, swaybg, swayidle,
  gir1.2-gtksessionlock-0.1, libgtk-session-lock0, python3-pampy,
- libglib2.0-bin, sekai-winshot, gir1.2-gudev-1.0, pulseaudio-utils,
+ libglib2.0-bin, sekai-winshot, sekai-gtk-module, gir1.2-gudev-1.0, pulseaudio-utils,
  gir1.2-gtksource-4, gir1.2-polkit-1.0, gir1.2-gcr-4,
  appstream, gir1.2-appstream-1.0, gir1.2-gtk-4.0, gir1.2-vte-3.91,
  fonts-jetbrains-mono, fonts-nanum

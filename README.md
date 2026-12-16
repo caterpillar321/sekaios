@@ -169,6 +169,7 @@ SekaiOS 의 화면은 직접 만들었습니다. 그 밑의 운영체제 부품(
 | (패키지 `sekai-desktop`) | 메타패키지 — `sekai-de` + `sekaios-base` + 드라이버·펌웨어·인쇄·소리·기본 앱 |
 | `src/sekai-installer/` | 설치 프로그램과 디스크 나누기 도우미 (패키지 `sekai-installer`) |
 | `src/sekai-winshot/` | 작업 표시줄 창 미리보기를 찍는 작은 C 도우미 (패키지 `sekai-winshot`) |
+| `src/sekai-gtkmod/` | GTK3 파일 고르기 창 손보기 모듈 — 목록 빈 곳을 누르면 고름을 풀고 이름 칸으로 (패키지 `sekai-gtk-module`) |
 | (패키지 `sekai-labwc`) | 메타패키지 — WorldLink(`worldlink`) · SceneFX · wlroots 묶음 |
 | `overlay/`, `config/` | 설치 이미지에 직접 넣는 파일, 라이브 이미지 부트로더 설정, 설치 USB 에 넣는 보안 부팅 인증서 |
 | `scripts/` | 빌드 스크립트 (`scripts/labwc/` — WorldLink · SceneFX 패치, `scripts/hypr/` — WorldLink 레거시 · Hyprland 라이브러리, `scripts/wine/` — Wine 엔진, `scripts/xdpw/` — 포털 패치) |
@@ -186,6 +187,7 @@ sudo scripts/build-labwc.sh       # WorldLink(합성기, labwc 포크)·SceneFX�
 scripts/labwc/pack-repo.sh        #   그 묶음과 메타패키지 sekai-labwc 를 packages/ 로
 sudo scripts/build-hypr.sh        # WorldLink 레거시(Hyprland 포크)·라이브러리·플러그인
 sudo scripts/build-winshot.sh     # 창 미리보기 도우미
+sudo scripts/build-gtkmod.sh      # GTK3 파일 고르기 창 손보기 모듈 (sekai-gtk-module)
 sudo scripts/build-xdpw.sh        # 고친 xdg-desktop-portal-wlr
 sudo scripts/build-wine.sh        # Wine 엔진 (sekai-wine-<판>, 오래 걸립니다)
 scripts/pack-shell.sh             # sekai-shell · sekai-de · sekaios-base · sekai-desktop · sekai-installer .deb
