@@ -916,3 +916,5 @@ menu.task-menu, .task-menu menuitem { font-size: 9.75pt; }
 }
 .sticky-key.locked { background: @accent; color: @bg; }
 
+/* 끌어서 순서 바꾸는 중인 고정 앱 (작업 표시줄 · 시작 메뉴) */
+.reorder-drag { opacity: 0.55; }

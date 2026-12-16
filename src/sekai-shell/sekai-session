@@ -49,8 +49,9 @@ fi
 
 # ── 한글 입력기 (ibus) ──────────────────────────────────
 #   네이티브 Wayland 앱은 입력기 프로토콜(input-method-v2)로 ibus 에 직접 붙는다.
-#   GTK_IM_MODULE 은 일부러 비워 둔다 — 설정하면 GTK 앱이 Wayland 경로 대신
-#   D-Bus 모듈로 붙어서 두 경로가 겹친다.
+#   GTK_IM_MODULE 은 여기서 정하지 않는다 — 다만 로그인 셸이 읽는 im-config(/etc/profile.d/im-config_wayland.sh)가
+#   ibus 를 넣어, 실제로는 GTK 앱이 ibus 모듈(D-Bus)로 붙는다. 합성기 시작 프로그램이 그 값을 systemd 에도 넘긴다
+#   (포털 저장 창의 한/영, 2026-12-16 — labwc/autostart)
 export XMODIFIERS=@im=ibus          # XWayland(X11) 앱
 # Qt 6 앱: Wayland 입력 프로토콜을 먼저, 안 되면 ibus 모듈.
 #   QT_IM_MODULE=ibus 는 넣지 않는다 — Wayland 모드 ibus 가 "환경 변수를 해제하라"는

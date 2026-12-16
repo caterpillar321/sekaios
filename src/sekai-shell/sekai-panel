@@ -20,6 +20,7 @@ from sekaishell.layer import GtkLayerShell  # noqa: E402  (X11 기본 화면 모
 from sekaishell import layer as _layer                   # noqa: E402
 from sekaishell import config as _config                 # noqa: E402
 from sekaishell import browsers                         # noqa: E402
+from sekaishell.reorder import Reorder                  # noqa: E402
 from sekaishell.launchers import desktop_dir             # noqa: E402
 from sekaishell.popup import ClickCatcher, PanelPopup, make_translucent  # noqa: E402
 from sekaishell.tray import TrayBox                     # noqa: E402
@@ -1104,6 +1105,11 @@ class StartMenu(Gtk.Window, SearchMixin):
         self.flow.set_max_children_per_line(3)
         self.flow.set_homogeneous(True)
         self.flow.set_valign(Gtk.Align.START)
+        # 끌어서 순서 바꾸기 — 끄는 동안 단추를 떼지 않고 정렬 순서만 바꾼다 (sekaishell.reorder)
+        self._tile_rank = {}
+        self.flow.set_sort_func(lambda a, b: self._tile_rank.get(getattr(a.get_child(), "_pin", ""), 0)
+                                - self._tile_rank.get(getattr(b.get_child(), "_pin", ""), 0))
+        self.tile_drag = Reorder(self.flow, self._tile_items, self._tile_move, self._tile_done)
         # 세 줄까지는 그대로, 넘치면 이 카드 안에서만 스크롤 — 예전엔 고정한 앱이 많으면 카드가 늘어나
         #   최근 칸을 밀어내고 메뉴가 화면 밖으로 커졌다
         pin_scroll = Gtk.ScrolledWindow()
@@ -1323,10 +1329,10 @@ class StartMenu(Gtk.Window, SearchMixin):
             self.flow.remove(c)
         by_id = {a["id"].lower(): a for a in self.apps}      # 앱 id 는 파일 이름 그대로 — 대소문자 무시로 찾는다
         defaults, labels = start_pin_defaults(self.apps)
-        for aid in startpins.load(defaults):
-            app = by_id.get(aid.lower())
-            if not app:
-                continue                                     # 지운 앱
+        shown = [aid for aid in startpins.load(defaults) if by_id.get(aid.lower())]   # 지운 앱은 빼고
+        self._tile_rank = {aid: i for i, aid in enumerate(shown)}
+        for aid in shown:
+            app = by_id[aid.lower()]
             label, icon = labels.get(aid.lower(), (app["name"], "application-x-executable"))
             btn = Gtk.Button()
             btn.get_style_context().add_class("tile")
@@ -1338,12 +1344,31 @@ class StartMenu(Gtk.Window, SearchMixin):
             box.pack_start(t, False, False, 0)
             btn.add(box)
             btn.set_tooltip_text(app["name"])
-            btn.connect("clicked", lambda _w, a=app: (self.close(), launch(a)))
+            btn._pin = aid
+            btn.connect("clicked", lambda _w, a=app: None if self.tile_drag.swallow() else (self.close(), launch(a)))
             btn.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
             btn.connect("button-press-event", lambda _w, ev, a=app: self._app_menu(a, ev))
+            self.tile_drag.attach(btn)
             self.flow.add(btn)
         self.flow.show_all()
 
+
+    # 고정됨 끌어서 순서 바꾸기
+    def _tile_items(self):
+        return [(c.get_child(), c.get_child()._pin) for c in self.flow.get_children()
+                if getattr(c.get_child(), "_pin", None)]
+
+    def _tile_move(self, w, idx):
+        keys = [k for _w, k in self._tile_items()]
+        keys.remove(w._pin)
+        keys.insert(idx, w._pin)
+        self._tile_rank = {k: i for i, k in enumerate(keys)}
+        self.flow.invalidate_sort()
+
+    def _tile_done(self, keys):
+        defaults, _labels = start_pin_defaults(self.apps)
+        rest = [p for p in startpins.load(defaults) if p not in keys]     # 지금 없는 앱의 고정은 뒤에 그대로
+        startpins.save(list(keys) + rest)
 
     # ── 오른쪽 아래: 최근 ───────────────────────────────
     @staticmethod
@@ -2217,7 +2242,9 @@ class TaskbarMixin:
                 img = app_icon((wins[0].get("class") if wins else None) or app_id or "", 24)
             btn.add(img)
             d = lambda b: b._sekai                                         # noqa: E731
-            btn.connect("clicked", lambda b: self.on_app_click(b, d(b)["key"], d(b)["app_id"], d(b)["wins"], d(b)["active"]))
+            btn.connect("clicked", lambda b: None if self._pin_drag().swallow() else
+                        self.on_app_click(b, d(b)["key"], d(b)["app_id"], d(b)["wins"], d(b)["active"]))
+            self._pin_drag().attach(btn)
             btn.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.ENTER_NOTIFY_MASK
                            | Gdk.EventMask.LEAVE_NOTIFY_MASK)
             btn.connect("enter-notify-event", lambda b, _e: (
@@ -2244,6 +2271,37 @@ class TaskbarMixin:
         if new:
             self.tasks.pack_start(btn, False, False, 0)
         self._task_btns[key] = (btn, wins)
+
+    # 고정한 앱 끌어서 순서 바꾸기 — 고정한 단추끼리만 (고정한 것이 늘 앞에 온다). 윈도우 작업 표시줄처럼
+    def _pin_drag(self):
+        r = getattr(self, "_pin_reorder", None)
+        if r is None:
+            r = self._pin_reorder = Reorder(self.tasks, self._pin_items, self._pin_move, self._pin_done,
+                                            can_drag=self._pin_can_drag, on_start=self.preview.hide_now)
+            self._pinned_now = set()
+        return r
+
+    def _pin_can_drag(self, b):
+        self._pinned_now = {p.lower() for p in pins.load()}
+        aid = (getattr(b, "_sekai", None) or {}).get("app_id")
+        return bool(aid) and aid.lower() in self._pinned_now
+
+    def _pin_items(self):
+        out = []
+        for b in self.tasks.get_children():
+            aid = (getattr(b, "_sekai", None) or {}).get("app_id")
+            if aid and aid.lower() in self._pinned_now:
+                out.append((b, aid))
+        return out
+
+    def _pin_move(self, w, idx):
+        self.tasks.reorder_child(w, idx)            # 고정한 단추가 맨 앞부터라 범위 안 자리 = 상자 안 자리
+
+    def _pin_done(self, keys):
+        # 이 작업 표시줄은 단추가 이미 그 순서 — 다시 만들지 않게 순서를 먼저 맞춰 둔다 (다른 모니터 것은 다시 만든다)
+        self._task_order = [b._sekai["key"] for b in self.tasks.get_children() if getattr(b, "_sekai", None)]
+        low = {k.lower() for k in keys}
+        pins.save(list(keys) + [p for p in pins.load() if p.lower() not in low])
 
     @staticmethod
     def _minimized(c):

@@ -19,7 +19,7 @@
 import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
 from .common import NameFitter  # noqa: E402
 from .folder import (C_DATE, C_EXTRA, C_EXTRA2, C_NAME, C_PIX_L, C_PIX_M, C_PIX_S, C_SENS,  # noqa: E402
@@ -144,6 +144,36 @@ class _Base:
         self._pressed = None                   # (자리, 누를 때 고른 것) — 여러 개를 끌 수 있게
         self._dragging = False
         self._drag_payload = []
+        # 마우스를 올리면 이름 · 종류 · 크기 · 수정한 날짜 (윈도우 탐색기처럼, 2026-12-16)
+        v.set_has_tooltip(True)
+        v.connect("query-tooltip", self._query_tip)
+
+    def _query_tip(self, _w, x, y, keyboard, tip):
+        if keyboard or self._dragging or self.editing():
+            return False
+        pos = self.pos_at_widget(x, y)
+        model = self.view.get_model()
+        if pos is None or model is None or pos >= len(model):
+            return False
+        row = model[pos]
+        lines = [row[C_NAME], f"항목 종류: {row[C_TYPE]}"]
+        if row[C_SIZE]:
+            lines.append(f"크기: {row[C_SIZE]}")
+        if row[C_DATE]:
+            lines.append(f"수정한 날짜: {row[C_DATE]}")
+        if row[C_EXTRA] and self.host_kind() == "search":
+            lines.append(f"위치: {row[C_EXTRA]}")
+        elif row[C_EXTRA] and self.host_kind() == "trash":
+            lines.append(f"원래 위치: {row[C_EXTRA]}")
+        tip.set_text("\n".join(lines))
+        self._tip_area(pos, tip)
+        return True
+
+    def host_kind(self):
+        return getattr(getattr(self.host, "model", None), "kind", None)   # 지금 보는 목록 (폴더 · 검색 · 휴지통)
+
+    def _tip_area(self, pos, tip):
+        pass
 
     # 끌기
     def _drag_begin(self, w, ctx):
@@ -296,6 +326,9 @@ class IconsView(_Base):
         v.connect("item-activated", lambda *_: self.host.view_activated())
         v.connect("selection-changed", lambda *_: self.host.view_selection_changed())
         v.connect("style-updated", self._restyle)
+        v.connect_after("draw", self._draw_full_name)
+        v.connect("selection-changed", lambda *_: self._full_name_changed())
+        self._full_shown = False
         self._line_h = 0
         self.mode = None
         self._rename = None
@@ -324,6 +357,77 @@ class IconsView(_Base):
         v.set_item_width(width)
         self.fitter.set_width(wrap)
         return True
+
+    def _tip_area(self, pos, tip):
+        self.view.set_tooltip_item(tip, Gtk.TreePath.new_from_indices([pos]))
+
+    # 고른 항목 하나는 이름을 끝까지 — 윈도우처럼 아래 항목 위로 겹쳐 펼친다. 글 칸은 두 줄로 못 박아 두었으므로
+    #   (만 개 폴더에서 배치가 1초 멈추던 것) 칸을 늘리지 않고 그 위에 따로 그린다 (2026-12-16)
+    def _full_name_changed(self):
+        if self._full_shown or self._full_name_pos() is not None:
+            self.view.queue_draw()           # 펼친 상자는 칸 밖으로 나가 IconView 가 알아서 지우지 않는다
+
+    def _full_name_pos(self):
+        sel = self.view.get_selected_items()
+        if len(sel) != 1 or self.editing():
+            return None
+        pos = sel[0].get_indices()[0]
+        model = self.view.get_model()
+        if model is None or pos >= len(model):
+            return None
+        row = model[pos]
+        if row[C_NAME] == row[C_SHORT]:
+            return None                      # 이미 다 보인다
+        return pos
+
+    def _draw_full_name(self, w, cr):
+        pos = self._full_name_pos()
+        self._full_shown = pos is not None
+        if pos is None:
+            return False
+        path = Gtk.TreePath.new_from_indices([pos])
+        ok_i, item = w.get_cell_rect(path, None)
+        ok_t, trect = w.get_cell_rect(path, self.txt)
+        if not (ok_i and ok_t):
+            return False
+        xpad, ypad = self.txt.get_padding()
+        wrap = self.txt.props.wrap_width
+        lay = w.create_pango_layout(w.get_model()[pos][C_NAME])
+        lay.set_width(wrap * Pango.SCALE)
+        lay.set_wrap(Pango.WrapMode.WORD_CHAR)
+        lay.set_alignment(Pango.Alignment.CENTER)
+        lay.set_height(-10)                  # 아주 긴 이름은 열 줄에서 줄임표
+        lay.set_ellipsize(Pango.EllipsizeMode.END)
+        _iw, lh = lay.get_pixel_size()
+        x, y = item.x, trect.y
+        wd, ht = item.width, lh + 2 * ypad + 6
+        ctx = w.get_style_context()
+        ok_b, bg = ctx.lookup_color("winbg")
+        ok_s, sel = ctx.lookup_color("fx_sel")
+        ok_f, fg = ctx.lookup_color("fg")
+        r = 6
+
+        def box():
+            cr.new_sub_path()
+            cr.arc(x + wd - r, y + r, r, -1.5708, 0)
+            cr.arc(x + wd - r, y + ht - r, r, 0, 1.5708)
+            cr.arc(x + r, y + ht - r, r, 1.5708, 3.1416)
+            cr.arc(x + r, y + r, r, 3.1416, 4.7124)
+            cr.close_path()
+        cr.save()
+        box()
+        if ok_b:
+            cr.set_source_rgba(bg.red, bg.green, bg.blue, 1)     # 아래 항목이 비치지 않게 먼저 창 바탕
+            cr.fill_preserve()
+        if ok_s:
+            cr.set_source_rgba(sel.red, sel.green, sel.blue, sel.alpha)
+        cr.fill()
+        if ok_f:
+            cr.set_source_rgba(fg.red, fg.green, fg.blue, fg.alpha)
+        cr.move_to(trect.x + xpad, trect.y + ypad)
+        PangoCairo.show_layout(cr, lay)
+        cr.restore()
+        return False
 
     def _restyle(self, *_):
         """글꼴이 바뀌면 (설정 · 창을 처음 띄울 때) 글 칸 높이와 두 줄 이름을 다시"""
@@ -667,6 +771,9 @@ class DetailsView(_Base):
         if not hit:
             return None
         return hit[0].get_indices()[0]
+
+    def _tip_area(self, pos, tip):
+        self.view.set_tooltip_row(tip, Gtk.TreePath.new_from_indices([pos]))
 
     def pos_at_widget(self, x, y):
         bx, by = self.view.convert_widget_to_bin_window_coords(int(x), int(y))
