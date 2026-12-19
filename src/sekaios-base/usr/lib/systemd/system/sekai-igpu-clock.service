@@ -1,0 +1,12 @@
+[Unit]
+Description=SekaiOS: raise the minimum GPU clock of older Intel integrated graphics on desktops
+# 오래된 인텔 내장 그래픽(Gen 7~8) 데스크톱 — 낮은 최저 클럭에서 창 끌기·커서가 화면 갱신을 놓치던 것 (sekai-igpu-clock)
+After=systemd-modules-load.service sys-kernel-debug.mount
+ConditionPathExists=/sys/kernel/debug
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/sekai/sekai-igpu-clock
+
+[Install]
+WantedBy=multi-user.target

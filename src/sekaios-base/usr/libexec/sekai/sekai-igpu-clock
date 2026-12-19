@@ -1,0 +1,41 @@
+#!/bin/sh
+# SekaiOS — 오래된 인텔 내장 그래픽(Gen 7~8: 아이비브리지·하스웰·브로드웰) 데스크톱의 최저 GPU 클럭을 올려 둔다
+#
+#   이 세대 GPU 는 쉴 때 최저 클럭(HD 2500 은 350MHz)까지 내려갔다가 일이 생기면 몇십~몇백 ms 에 걸쳐 올린다.
+#   창 끌기·메뉴처럼 짧고 갑작스러운 그리기는 클럭이 오르기 전에 끝나야 해서 낮은 클럭에서 화면 갱신(60Hz)을 놓쳤고,
+#   커서도 화면 갱신에 실려 가 같이 버벅였다 (할배컴 i5-3570 HD 2500, 2026-12-19 — 시험 창으로 잰 놓침:
+#   창 끌기 37→0 · 메뉴 51→14 · 최대화 23→6, 최저 클럭 350 → 850MHz). 850(최고의 약 75%)이면 최고 클럭과 거의 같았다.
+#
+#   데스크톱만 (배터리가 있거나 섀시가 노트북 종류면 그대로 — 쉴 때 전력이 몇 W 는다).
+#   끄려면 /etc/default/sekai-igpu-clock 에 SEKAI_IGPU_MIN_PERCENT=0
+set -u
+PERCENT=75
+[ -r /etc/default/sekai-igpu-clock ] && . /etc/default/sekai-igpu-clock
+PERCENT=${SEKAI_IGPU_MIN_PERCENT:-$PERCENT}
+[ "$PERCENT" -gt 0 ] 2>/dev/null || exit 0
+
+# 노트북이면 그대로
+for b in /sys/class/power_supply/*; do
+    [ -r "$b/type" ] && [ "$(cat "$b/type")" = Battery ] && exit 0
+done
+case "$(cat /sys/class/dmi/id/chassis_type 2>/dev/null)" in
+    8|9|10|11|14|30|31|32) exit 0 ;;
+esac
+
+for card in /sys/class/drm/card[0-9]*; do
+    case "$card" in *-*) continue ;; esac                 # card0-HDMI-A-1 같은 단자는 건너뛴다
+    [ -r "$card/gt_RP0_freq_mhz" ] || continue            # i915 만 (xe·다른 회사는 이 파일이 없다)
+    n=${card##*card}
+    cap=/sys/kernel/debug/dri/$n/i915_capabilities
+    gen=$(sed -n 's/^graphics version: \([0-9]*\).*/\1/p; s/^gen: \([0-9]*\).*/\1/p' "$cap" 2>/dev/null | head -1)
+    case "$gen" in 7|8) ;; *) continue ;; esac            # Gen 9(스카이레이크) 이후는 따로 재 보고 정한다
+    rp0=$(cat "$card/gt_RP0_freq_mhz"); rpn=$(cat "$card/gt_RPn_freq_mhz"); cur=$(cat "$card/gt_min_freq_mhz")
+    want=$(( (rp0 * PERCENT / 100 + 25) / 50 * 50 ))      # 50MHz 단위로
+    [ "$want" -lt "$rpn" ] && want=$rpn
+    [ "$want" -gt "$rp0" ] && want=$rp0
+    [ "$cur" -ge "$want" ] && continue
+    if echo "$want" > "$card/gt_min_freq_mhz" 2>/dev/null; then
+        logger -t sekai-igpu-clock "card$n (Gen $gen): 최저 GPU 클럭 $cur → $want MHz (최고 $rp0)" 2>/dev/null || true
+    fi
+done
+exit 0

@@ -467,6 +467,10 @@ if [ "$1" = "configure" ]; then
     systemctl enable sekai-scrub.timer >/dev/null 2>&1 || true
     # 오래된 커널 정리 — 부팅 10분 뒤 (터미널의 apt 로 커널을 올린 경우. sekai-update 는 업데이트 때 직접 부른다)
     systemctl enable sekai-kernel-prune.timer >/dev/null 2>&1 || true
+    # 오래된 인텔 내장 그래픽(Gen 7~8) 데스크톱의 최저 GPU 클럭 — 창 끌기·커서가 화면 갱신을 놓치던 것 (sekai-igpu-clock).
+    #   설치 때 한 번 바로 돌려 다시 시작하지 않아도 맞춘다
+    systemctl enable sekai-igpu-clock.service >/dev/null 2>&1 || true
+    /usr/libexec/sekai/sekai-igpu-clock >/dev/null 2>&1 || true
     # /boot 가 400MB 아래면 지금 바로 옛 커널의 부팅 이미지만 지워 자리를 낸다 — 옛 판 도우미로 올리는 첫 업데이트에
     #   새 커널이 함께 들어오면 그 부팅 이미지를 만들 자리가 없었다 (벤치 12-19). 새 부팅 이미지는 이 뒤 트리거가 만든다
     bfree=$(df -Pk /boot 2>/dev/null | awk 'NR==2 {print $4}')
