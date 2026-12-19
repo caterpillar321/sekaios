@@ -467,6 +467,12 @@ if [ "$1" = "configure" ]; then
     systemctl enable sekai-scrub.timer >/dev/null 2>&1 || true
     # 오래된 커널 정리 — 부팅 10분 뒤 (터미널의 apt 로 커널을 올린 경우. sekai-update 는 업데이트 때 직접 부른다)
     systemctl enable sekai-kernel-prune.timer >/dev/null 2>&1 || true
+    # /boot 가 400MB 아래면 지금 바로 옛 커널의 부팅 이미지만 지워 자리를 낸다 — 옛 판 도우미로 올리는 첫 업데이트에
+    #   새 커널이 함께 들어오면 그 부팅 이미지를 만들 자리가 없었다 (벤치 12-19). 새 부팅 이미지는 이 뒤 트리거가 만든다
+    bfree=$(df -Pk /boot 2>/dev/null | awk 'NR==2 {print $4}')
+    if [ -n "$bfree" ] && [ "$bfree" -lt 409600 ]; then
+        /usr/libexec/sekai/sekai-kernel-prune --free-boot >/dev/null 2>&1 || true
+    fi
     # 지난번 커널 패닉 기록 확인 (pstore) — 로그인하면 패널이 알린다. 패닉 뒤 자동 재시작은 sysctl.d/60-sekai-panic.conf
     systemctl enable sekai-crashcheck.service >/dev/null 2>&1 || true
     # 내장 드라이브를 켤 때마다 /mnt/<문자> 에 (윈도우의 C: · D: — 윈도우 시스템·리눅스는 읽기 전용부터) — sekai-drives

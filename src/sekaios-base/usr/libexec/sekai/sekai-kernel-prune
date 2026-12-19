@@ -10,9 +10,15 @@
 #
 #   부르는 곳: sekai-update (업데이트 전 — 새 커널 자리를 먼저 비운다, 후 — 정리), sekai-kernel-prune.timer (부팅 10분 뒤 —
 #   터미널의 apt 로 올린 경우). --dry-run 이면 지울 목록만 찍는다.
+#   --free-boot: 꾸러미는 두고 지울 커널의 부팅 이미지(/boot/initrd.img-<판>)만 지운다 — sekaios-base 설치 스크립트가
+#   /boot 가 모자랄 때 부른다. 옛 판에서 올리는 첫 업데이트는 옛 sekai-update 가 돌려 위의 "업데이트 전 정리"가 없고,
+#   새 커널과 함께 들어오면 /boot 가 넘쳤다 (벤치 12-19). 새 커널의 부팅 이미지는 dpkg 끝의 initramfs 트리거가 만드니
+#   그 전에 자리를 낸다. dpkg 가 도는 중이라 apt·dpkg 는 부르지 않는다 (꾸러미는 부팅 10분 뒤 타이머가 지운다)
 set -u
 DRY=0
+FREE=0
 [ "${1:-}" = "--dry-run" ] && DRY=1
+[ "${1:-}" = "--free-boot" ] && FREE=1
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
 
 running=$(uname -r)
@@ -44,6 +50,16 @@ if [ "$DRY" = 1 ]; then
     exit 0
 fi
 [ "$(id -u)" -eq 0 ] || { echo "sekai-kernel-prune: root 로 실행하세요" >&2; exit 1; }
+
+if [ "$FREE" = 1 ]; then
+    for p in "${drop[@]}"; do
+        case "$p" in
+            linux-image-*) rm -f "/boot/initrd.img-${p#linux-image-}" ;;
+        esac
+    done
+    logger -t sekai-kernel-prune "/boot 자리: 부팅 이미지만 지움 — ${drop[*]} (남김: ${keep[*]})" 2>/dev/null || true
+    exit 0
+fi
 
 logger -t sekai-kernel-prune "남김: ${keep[*]} · 지움: ${drop[*]}" 2>/dev/null || true
 # 다른 설치가 돌고 있으면 기다리지 않고 다음 기회에 (잠금을 오래 잡지 않는다)
