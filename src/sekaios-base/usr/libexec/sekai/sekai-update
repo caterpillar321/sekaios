@@ -23,6 +23,7 @@
 #  (sekai-update guard 는 apply 가 apt 에 거는 설치 직전 검사 훅이다 — 아래 guard() 참고.
 #   표준 입력으로 받은 목록을 읽고 통과/거부만 한다)
 # ═══════════════════════════════════════════════════════════════
+import email.utils
 import os
 os.umask(0o022)  # pkexec 은 부른 사람의 umask 를 그대로 넘긴다 — root 가 만드는 파일이 남에게 쓰기로 열리지 않게
 import re
@@ -30,6 +31,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.request
 
 ENV = dict(os.environ, DEBIAN_FRONTEND="noninteractive", LANG="C.UTF-8", LC_ALL="C.UTF-8",
            PATH="/usr/sbin:/usr/bin:/sbin:/bin",
@@ -122,9 +125,72 @@ def guard_opts():
             "-o", f"DPkg::Tools::Options::{SELF}::Version=2"]
 
 
+# ── PC 시계 ─────────────────────────────────────────────
+#   시계가 크게 틀리면 저장소 서명이 "아직 유효하지 않음"·"만료"로 거부되는데, apt-get update 는 경고만 내고 성공으로 끝나
+#   옛 목록을 그대로 쓴다 → 확인은 옛 목록으로 몇 개를 세고, 설치는 서버에 이미 없는 파일을 찾다 "Unable to fetch"
+#   (12-19 들고 다니는 850 PRO — 하드웨어 시계를 현지 시각으로 읽는 디스크를 UTC 로 주는 가상 머신에 물려 9시간 늦음.
+#    바이오스 전지가 다 된 오래된 PC · 윈도우와 함께 쓰는 PC 도 같은 일이 난다)
+CLOCK_URL = "https://caterpillar321.github.io/sekaios-apt/dists/hatsune/InRelease"   # 업데이트 저장소 — 인증서로 확인되는 시각
+CLOCK_SKEW = 300                                # 이보다 많이 틀리면 맞춘다 (초)
+CLOCK_ERR = re.compile(r"Not live until|not valid yet|is expired|invalid since|not yet valid", re.I)
+
+
+def _server_time():
+    """업데이트 저장소(HTTPS)의 응답 시각 — 인증서를 확인하므로 가로채 바꿀 수 없다. 못 받으면 None
+    (시계가 몇 년씩 틀려 인증서 확인 자체가 안 되면 None → 아래 오류 안내로 간다)"""
+    try:
+        req = urllib.request.Request(CLOCK_URL, method="HEAD", headers={"User-Agent": "sekai-update"})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            d = r.headers.get("Date")
+        return email.utils.parsedate_to_datetime(d).timestamp() if d else None
+    except Exception:
+        return None
+
+
+def _skew_text(sec):
+    sec = abs(int(sec))
+    if sec >= 86400:
+        return f"{sec // 86400}일"
+    if sec >= 3600:
+        return f"{sec // 3600}시간 {sec % 3600 // 60}분"
+    return f"{sec // 60}분"
+
+
+def fix_clock():
+    """PC 시계가 저장소 시각과 5분 넘게 다르면 맞춘다 — 자동 시간 맞춤(timesyncd)을 먼저, 안 되면 저장소 시각으로.
+    → 맞췄으면 틀렸던 초, 맞을 필요가 없거나 알 수 없으면 None"""
+    srv = _server_time()
+    if srv is None:
+        return None
+    m0 = time.monotonic()
+    skew = time.time() - srv
+    if abs(skew) <= CLOCK_SKEW:
+        return None
+    out("PROGRESS", 1, f"PC 시계가 {_skew_text(skew)} 틀려 맞추는 중")
+    subprocess.run(["systemctl", "restart", "systemd-timesyncd"], env=ENV,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+    for _ in range(10):
+        time.sleep(1)
+        if abs(time.time() - (srv + time.monotonic() - m0)) <= CLOCK_SKEW:
+            return skew                          # 인터넷 시간 서버로 맞춰졌다
+    now = srv + time.monotonic() - m0
+    subprocess.run(["date", "-s", f"@{int(now)}"], env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # 하드웨어 시계에도 — /etc/adjtime 의 UTC·LOCAL(윈도우와 함께 쓰는 PC)을 hwclock 이 따른다
+    subprocess.run(["hwclock", "--systohc"], env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return skew
+
+
 def check():
+    fixed = fix_clock()
+    if fixed is not None:
+        out("WARN", f"PC 시계가 {_skew_text(fixed)} 틀려 있어 인터넷 시간으로 맞췄습니다")
     out("PROGRESS", 2, "패키지 목록을 받는 중")
     rc, log = run_status(["apt-get", "-q", "update"], 2, 90, "목록")
+    if any(CLOCK_ERR.search(l) for l in log):
+        # 시계를 못 맞춘 채 서명이 시간 때문에 거부됐다 — 옛 목록으로 세면 설치에서 엉뚱하게 실패하므로 여기서 멈춘다
+        out("ERROR", f"PC 시계가 맞지 않아 업데이트 서명을 확인하지 못했습니다 (지금 PC 시각 {time.strftime('%Y-%m-%d %H:%M')})"
+            " — 설정 › 시간 및 언어에서 '시간 자동 맞춤'을 켜거나 시간을 맞춘 뒤 다시 확인해 주세요")
+        return 1
     if rc != 0:
         err = next((l for l in reversed(log) if l.startswith(("E:", "W:", "Err"))), "알 수 없는 오류")
         out("ERROR", f"목록을 받지 못했습니다: {err}")
