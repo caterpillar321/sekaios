@@ -421,6 +421,72 @@ def _card(d):
             "icons": ([name] if name else []) + CARD_ICONS, "profiles": profiles, "active": active}
 
 
+# ── 윈도우처럼: 연결된 출력은 모두 한 목록에 ─────────────────────
+#   소리 카드 하나가 아날로그(본체 단자)와 HDMI(모니터)를 함께 가졌어도 서버는 프로필 하나만 켜 그쪽 출력만 보인다.
+#   그래서 아날로그가 골라진 PC 에선 모니터 스피커를 고를 곳이 없었다 (할배컴 HD Audio, 2026-12-19 — 사용자 "윈도우 방식으로").
+#   지금 프로필 밖의 출력 단자도 꽂혀 있으면(연결 안 됨이 아니면) 목록에 넣고, 고르면 그 단자가 든 프로필로 바꾼 뒤 기본 출력으로.
+#   S/PDIF 처럼 꽂힘을 알 수 없는 디지털 단자는 넣지 않는다 (늘 '있음'으로 보여 목록만 어지럽다)
+def _port_title(pname, pi, card_desc):
+    """윈도우처럼 — 모니터면 모니터 이름, 아니면 단자 이름. → (제목, 작은 글씨)"""
+    pp = _props(pi)
+    lab = _port_label(pname, pi.get("description"))
+    product = str(pp.get("device.product.name") or "").strip()
+    if product and ("hdmi" in pname or "displayport" in pname or str(pi.get("type", "")).upper() in ("HDMI", "DP")):
+        return product, f"{lab} · {card_desc}"
+    return lab, card_desc
+
+
+def _windows_names(sinks, raw_sinks, raw_cards):
+    """지금 켜진 HDMI 출력도 모니터 이름으로 (윈도우 'VG249QE5A (Intel Display Audio)' 처럼)"""
+    ports = {}
+    for c in raw_cards:
+        cdesc = _ko(_props(c).get("device.description") or c.get("name"))
+        for pname, pi in _named(c.get("ports")):
+            ports[(str(c.get("name", "")), pname)] = (pi, cdesc)
+    for dev, d in zip(sinks, [x for x in raw_sinks if x.get("name") not in ("auto_null", "auto_null.monitor")]):
+        key = (str(_props(d).get("device.name") or ""), dev["port"])
+        if key in ports:
+            pi, cdesc = ports[key]
+            title, sub = _port_title(dev["port"], pi, cdesc)
+            if title != _port_label(dev["port"], pi.get("description")):     # 모니터 이름을 알 때만 바꾼다
+                dev["desc"], dev["sub"] = title, sub
+
+
+def _alt_outputs(raw_cards):
+    out = []
+    for c in raw_cards:
+        cname = str(c.get("name", ""))
+        active = str(c.get("active_profile") or "")
+        if not active or active == "off":
+            continue                                 # 꺼 둔 카드는 사용자가 끈 것 — 아래 장치 칸에서
+        profiles = dict(_named(c.get("profiles")))
+        want_in = active.split("+", 1)[1] if "+" in active else None     # 지금 입력(마이크)은 그대로 두는 프로필이 좋다
+        cdesc = _ko(_props(c).get("device.description") or cname)
+        seen = set()
+        for pname, pi in sorted(_named(c.get("ports")), key=lambda x: -int(x[1].get("priority") or 0)):
+            if not pname.startswith(("hdmi-output", "analog-output", "iec958")) and "output" not in pname:
+                continue
+            avail = pi.get("availability")
+            if avail == "not available" or (avail != "available" and pname.startswith("iec958")):
+                continue
+            profs = [x for x in (pi.get("profiles") or []) if x in profiles and not _unavailable(profiles[x])]
+            if not profs or active in profs:
+                continue                              # 지금 프로필에 이미 있는 출력 — 서버가 보여 준다
+            mapping = profs[0].split("+", 1)[0]
+            if mapping in seen:
+                continue                              # 같은 출력 묶음(아날로그 라인·헤드폰)은 하나만
+            seen.add(mapping)
+            pick = next((x for x in profs if want_in and x.endswith("+" + want_in)), None) or \
+                max(profs, key=lambda x: int(profiles[x].get("priority") or 0))
+            title, sub = _port_title(pname, pi, cdesc)
+            icons = (["video-display", "video-display-symbolic"] if "hdmi" in pname else []) + \
+                [str(_props(pi).get("device.icon_name") or "audio-speakers")] + OUT_ICONS
+            out.append({"index": None, "name": f"alt:{cname}:{pname}", "desc": title, "sub": sub,
+                        "icons": list(dict.fromkeys(icons)), "chans": [], "mute": False, "port": pname,
+                        "ports": [], "fmt": None, "alt": {"card": cname, "profile": pick, "port": pname}})
+    return out
+
+
 def fetch(allow_partial=False):
     """소리 서버의 지금 상태 → 화면에 그릴 모양. {"state": "ok" | "down" | "missing", …}"""
     r = _pactl(["-f", "json", "info"])
@@ -458,6 +524,8 @@ def fetch(allow_partial=False):
     playing = [_stream(d, "sink-input", sinks) for d in raw["sink_inputs"] if not _hidden_stream(_props(d))]
     recording = [_stream(d, "source-output", all_sources) for d in raw["source_outputs"]
                  if not _hidden_stream(_props(d))]
+    _windows_names(sinks, raw["sinks"], raw["cards"])
+    sinks += _alt_outputs(raw["cards"])
     cards = [c for c in (_card(d) for d in raw["cards"]) if len(c["profiles"]) >= 2]   # 고를 것이 없으면 빼 둔다
     return {"state": "ok", "default_sink": str(inf.get("default_sink_name") or ""),
             "default_source": str(inf.get("default_source_name") or ""),
@@ -781,6 +849,7 @@ class _Devices:
         self.open = False
         self.leader = Gtk.RadioButton()     # 목록에 없는 장치가 기본일 때 켜 둘 숨은 단추 (라디오는 늘 하나가 켜져 있다)
         self.radios = {}
+        self.alts = {}
 
         self.vol = _Volume(page, kind)
         row(self.ctl, "볼륨", None, control=self.vol)
@@ -840,6 +909,7 @@ class _Devices:
         self.stop_test()
 
     def draw(self, devs, default):
+        self.alts = {d["name"]: d["alt"] for d in devs if d.get("alt")}
         now = time.monotonic()
         if self.want and (self.want[0] == default or now > self.want[1]
                           or all(d["name"] != self.want[0] for d in devs)):
@@ -924,8 +994,60 @@ class _Devices:
     def _on_radio(self, rb, name):
         if self.quiet or not rb.get_active():
             return
+        if name.startswith("alt:"):
+            self._switch_alt(name)
+            return
         self.want = (name, time.monotonic() + WANT_SECS)
         pactl_async([f"set-default-{self.kind}", name], lambda _ok: self.page.soon())
+
+    def _switch_alt(self, name):
+        """다른 프로필의 출력 — 카드 프로필을 바꾸고, 그 카드의 새 출력을 기본으로 (윈도우처럼 고르면 바로)"""
+        alt = (self.alts or {}).get(name)
+        if not alt:
+            return
+        card, prof, port = alt["card"], alt["profile"], alt["port"]
+
+        def after_profile(ok):
+            if not ok:
+                self.page.soon()
+                return
+
+            def find():
+                r = _pactl(["-f", "json", "list", "sinks"])
+                sinks = _loads(r[1]) if r and r[0] == 0 else None
+                hit = None
+                for d in sinks if isinstance(sinks, list) else []:
+                    if isinstance(d, dict) and str(_props(d).get("device.name") or "") == card:
+                        hit = d
+                        if str(d.get("active_port") or "") == port:
+                            break
+                # 프로필을 바꾸면 기본 입력이 '출력 녹음용 가상 장치(.monitor)'로 넘어가 입력 목록에서 아무것도 안 골라져
+                #   보였다 (할배컴) — 그렇게 됐으면 같은 카드의 실제 입력(마이크)으로 되돌린다
+                r = _pactl(["get-default-source"])
+                cur_src = (r[1] or "").strip() if r and r[0] == 0 else ""
+                mic = None
+                if cur_src.endswith(".monitor"):
+                    r = _pactl(["-f", "json", "list", "sources"])
+                    srcs = _loads(r[1]) if r and r[0] == 0 else None
+                    mic = next((str(x.get("name")) for x in (srcs if isinstance(srcs, list) else [])
+                                if isinstance(x, dict) and not _is_monitor(x)
+                                and str(_props(x).get("device.name") or "") == card), None)
+                GLib.idle_add(done, hit, mic)
+
+            def done(d, mic=None):
+                if mic:
+                    pactl_async(["set-default-source", mic])
+                if d is None:
+                    self.page.soon()
+                    return False
+                sink = str(d.get("name", ""))
+                self.want = (sink, time.monotonic() + WANT_SECS)
+                if str(d.get("active_port") or "") != port:
+                    pactl_async(["set-sink-port", sink, port])
+                pactl_async(["set-default-sink", sink], lambda _ok: self.page.soon())
+                return False
+            GLib.timeout_add(300, lambda: (threading.Thread(target=find, daemon=True).start(), False)[1])
+        pactl_async(["set-card-profile", card, prof], after_profile, timeout=10)
 
     def _on_port(self, c):
         port = c.get_active_id()
