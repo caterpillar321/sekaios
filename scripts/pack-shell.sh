@@ -631,7 +631,7 @@ Depends: shim-signed, grub-efi-amd64-signed, grub-efi-amd64-bin, grub2-common, o
  efibootmgr, mokutil, pciutils, openssl,
  plymouth (>= 24.004.60-5+sekai1), plymouth-themes,
  network-manager, systemd-resolved, flatpak, btrfs-progs, snapper, firewalld, power-profiles-daemon,
- cryptsetup, cryptsetup-initramfs, systemd-cryptsetup, ntfs-3g, python3-hivex,
+ cryptsetup, cryptsetup-initramfs, systemd-cryptsetup, ntfs-3g, python3-hivex, util-linux-extra,
  libtss2-esys-3.0.2-0t64, libtss2-rc0t64, libtss2-mu-4.0.1-0t64, libtss2-tcti-device0t64
 Replaces: sekai-desktop (<< ${FULL})
 Breaks: sekai-desktop (<< ${FULL})

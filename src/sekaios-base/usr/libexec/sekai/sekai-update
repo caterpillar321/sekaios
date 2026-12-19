@@ -175,8 +175,10 @@ def fix_clock():
             return skew                          # 인터넷 시간 서버로 맞춰졌다
     now = srv + time.monotonic() - m0
     subprocess.run(["date", "-s", f"@{int(now)}"], env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    # 하드웨어 시계에도 — /etc/adjtime 의 UTC·LOCAL(윈도우와 함께 쓰는 PC)을 hwclock 이 따른다
-    subprocess.run(["hwclock", "--systohc"], env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # 하드웨어 시계에도 — /etc/adjtime 의 UTC·LOCAL(윈도우와 함께 쓰는 PC)을 hwclock 이 따른다.
+    #   hwclock 은 데비안 13 에서 util-linux-extra 로 옮겨졌다 (sekaios-base 가 끌어온다 — 옛 판에서 올라오는 첫 업데이트엔 아직 없을 수 있다)
+    if shutil.which("hwclock", path=ENV["PATH"]):
+        subprocess.run(["hwclock", "--systohc"], env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return skew
 
 
