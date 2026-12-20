@@ -95,12 +95,12 @@ DEFAULTS = {
         "history": 200,          # 보관할 알림 개수
     },
     "power": {
-        "screen_off": 600,       # 초, 0 = 안 함
-        "lock": 900,
+        # 전원 연결(데스크톱) — 당분간 화면 끄기·잠그기·절전 모두 "안 함" (2026-12-20, 설정에서 켜면 됨). 0 = 안 함, 단위 초
+        "screen_off": 0,
+        "lock": 0,
         "suspend": 0,
-        # 노트북이 배터리로 돌 때 (sekai-idle) — 윈도우 균형 전원 계획의 배터리 값.
-        #   절전만은 당분간 "안 함" (2026-12-20) — 기종마다 깨어남을 다 확인하기 전까지는 저절로 재우지 않는다 (설정에서 켜면 됨)
-        "screen_off_battery": 300, "lock_battery": 600, "suspend_battery": 0,
+        # 노트북이 배터리로 돌 때 (sekai-idle) — 윈도우 균형 전원 계획의 배터리 값
+        "screen_off_battery": 300, "lock_battery": 600, "suspend_battery": 900,
         "saver_at": 20,          # 배터리 절약 모드를 저절로 켜는 잔량 (%), 0 = 안 함
         # 전원 단추 · 덮개 (sekaishell/power.py ACTIONS) — "" = 윈도우 기본 (덮개 절전, 전원 단추 노트북 절전 · 데스크톱 종료)
         "button_ac": "", "button_battery": "", "lid_ac": "", "lid_battery": "",
