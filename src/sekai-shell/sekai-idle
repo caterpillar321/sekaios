@@ -22,7 +22,7 @@ import time
 
 CFG = os.path.expanduser("~/.config/sekai/settings.json")
 DEFAULTS = {"screen_off": 600, "lock": 900, "suspend": 0}
-BATTERY_DEFAULTS = {"screen_off": 300, "lock": 600, "suspend": 900}     # 윈도우 균형 전원 계획의 배터리 값
+BATTERY_DEFAULTS = {"screen_off": 300, "lock": 600, "suspend": 0}       # 윈도우 균형 전원 계획의 배터리 값 — 절전만 당분간 안 함 (store.py)
 # 잠금은 lock-now 로 — 잠금이 실패하면(설정 파일이 깨졌다거나) 검증된 swaylock 으로 넘어가고,
 #   잠금 화면이 풀리지 않은 채 죽으면 다시 띄운다. swayidle 은 명령의 종료 코드를 보지 않아,
 #   before-sleep 에서 잠금이 실패해도 그대로 절전에 들어가 잠기지 않은 채 깨어났다.
