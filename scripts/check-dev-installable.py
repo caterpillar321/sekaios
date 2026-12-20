@@ -25,6 +25,7 @@ KNOWN = {
     # 우리 hyprland 는 worldlink-legacy(Hyprland 0.50 포크)로 옮겨 주는 빈 전환 패키지. 헤더·hyprland.pc 는 worldlink-legacy 에
     #   이미 있다(플러그인 빌드용). 백포트의 hyprland-dev 0.55 는 판이 다른 Hyprland 용이고 같은 /usr/include/hyprland 를 덮어쓴다
     "hyprland-dev": "worldlink-legacy 에 헤더가 있음 — 데비안 0.55 용은 맞지 않음",
+    "hyprland-plugin-hyprtrails": "데비안 Hyprland 0.53+ 용 플러그인 — WorldLink 레거시(0.50 포크)에는 원래 못 씀",
 }
 
 
@@ -51,14 +52,42 @@ for f in debian:
         deb_src.setdefault(p, s)
 override_srcs = {deb_src[p] for p in our_pkgs if p in deb_src}
 siblings = {p for p, s in deb_src.items() if s in override_srcs}
-names = sorted(siblings | set(COMMON))
+# 역방향: 데비안 전체에서 덮어쓴 패키지를 판 조건(= << <= >= >>)으로 묶은 것 — Depends·Breaks·Conflicts 모두
+over = our_pkgs & set(deb_src)
+fields = {}
+for f in debian:
+    with open(f, encoding="utf-8", errors="replace") as fh:
+        for blk in fh.read().split("\n\n"):
+            m = re.search(r"^Package: (\S+)", blk, re.M)
+            if m:
+                fields.setdefault(m.group(1), set()).update(
+                    x for fld in ("Depends", "Pre-Depends", "Breaks", "Conflicts")
+                    for x in re.findall(rf"^{fld}: (.*)$", blk, re.M))
+pat = re.compile(r"(?:^|[,|]\s*)(" + "|".join(re.escape(x) for x in sorted(over, key=len, reverse=True))
+                 + r")(?::any)?\s*\((=|<<|<=|>=|>>)\s*[^)]+\)")
+reverse = {p for p, fl in fields.items() if any(pat.search(x) for x in fl)}
+# 백포트에만 있는 패키지는 순수 데비안에서도 -t trixie-backports 가 있어야 깔린다 — 그렇게 시험한다
+bpo_only = set()
+for f in debian:
+    if "backports" not in f:
+        continue
+    for p, _ in blocks(f):
+        bpo_only.add(p)
+for f in debian:
+    if "backports" in f:
+        continue
+    for p, _ in blocks(f):
+        bpo_only.discard(p)
+names = sorted(siblings | reverse | set(COMMON))
 print(f"덮어쓰는 데비안 소스 {len(override_srcs)}개: {' '.join(sorted(override_srcs))}")
+print(f"형제 {len(siblings)}개 · 판 조건으로 묶은 역방향 {len(reverse)}개 · 흔한 개발 묶음 {len(COMMON)}개")
 
 bad = []
 for n in names:
     if n not in deb_src and n not in our_pkgs:
         continue  # 데비안에 없는 이름(예: 아직 안 들어온 판) — 검사할 것이 없다
-    r = subprocess.run(["apt-get", "install", "-s", "--no-install-recommends", n],
+    t = ["-t", "trixie-backports"] if n in bpo_only else []
+    r = subprocess.run(["apt-get", "install", "-s", "--no-install-recommends", *t, n],
                        capture_output=True, text=True, env={"LANG": "C", "PATH": "/usr/bin:/bin"})
     if r.returncode != 0:
         why = sorted(set(re.findall(r"Depends: (\S+ \([=<>]+ [^)]+\)) but", r.stdout + r.stderr)))
