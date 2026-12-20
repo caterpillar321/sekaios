@@ -20,6 +20,12 @@ libsdl2-dev libsdl3-dev libsdl2-image-dev libglfw3-dev libva-dev libegl-dev libg
 libgbm-dev mesa-common-dev libinput-dev libx11-dev libcairo2-dev libpango1.0-dev libwebkit2gtk-4.1-dev
 libvte-2.91-gtk4-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev libavcodec-dev libmpv-dev
 libxml2-dev wayland-protocols libwlroots-0.18-dev libhidapi-dev""".split()
+# 막혀 있는 게 맞는 것 — 이유를 꼭 적는다
+KNOWN = {
+    # 우리 hyprland 는 worldlink-legacy(Hyprland 0.50 포크)로 옮겨 주는 빈 전환 패키지. 헤더·hyprland.pc 는 worldlink-legacy 에
+    #   이미 있다(플러그인 빌드용). 백포트의 hyprland-dev 0.55 는 판이 다른 Hyprland 용이고 같은 /usr/include/hyprland 를 덮어쓴다
+    "hyprland-dev": "worldlink-legacy 에 헤더가 있음 — 데비안 0.55 용은 맞지 않음",
+}
 
 
 def blocks(path):
@@ -58,7 +64,11 @@ for n in names:
         why = sorted(set(re.findall(r"Depends: (\S+ \([=<>]+ [^)]+\)) but", r.stdout + r.stderr)))
         bad.append((n, deb_src.get(n, "?"), why[:4] or [(r.stdout + r.stderr).strip().splitlines()[-1]]))
 
-print(f"검사 {len(names)}개, 막힘 {len(bad)}개")
+known = [b for b in bad if b[0] in KNOWN]
+bad = [b for b in bad if b[0] not in KNOWN]
+print(f"검사 {len(names)}개, 막힘 {len(bad)}개" + (f" (알려진 예외 {len(known)}개 따로)" if known else ""))
 for n, s, w in bad:
     print(f"  {n} [{s}] ← {'; '.join(w)}")
+for n, s, w in known:
+    print(f"  (예외) {n} — {KNOWN[n]}")
 sys.exit(1 if bad else 0)
