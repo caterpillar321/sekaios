@@ -2,10 +2,14 @@
 # ═══════════════════════════════════════════════════════════════
 #  labwc 묶음을 apt 저장소에 올릴 준비 — packages/ 에 넣는다 (그다음 scripts/build-repo.sh · publish-repo.sh)
 #
-#    1. 빌드 기기(BUILDER, 기본 sekai-main)의 local/labwc-debs 에서 실행용 패키지만
-#       (libdrm · pixman · wlroots 0.20 · SceneFX · labwc — -dev·examples·tests·dbgsym 은 뺀다)
+#    1. 빌드 기기(BUILDER, 기본 sekai-main)의 local/labwc-debs 에서 실행용 패키지와, 그것과 **판이 같은** -dev·-tests
+#       (libdrm · pixman · wlroots 0.20 · SceneFX · labwc — examples·dbgsym 은 뺀다)
 #    2. trixie-backports 의 libwayland 1.26 · libxkbcommon 1.13 · libxml2-16 (labwc·wlroots 0.20 이 요구 — 사용자 PC 에
-#       backports 저장소를 더하지 않아도 되게 우리 저장소에 같이 둔다)
+#       backports 저장소를 더하지 않아도 되게 우리 저장소에 같이 둔다) — 그 -dev·도구도 함께
+#
+#    -dev 를 꼭 같이 싣는 이유: 데비안의 libdrm-dev 는 libdrm2 (= 데비안 판) 을 요구한다. 실행용만 새 판으로 바꿔 두면
+#    libdrm-dev 가 설치되지 않고, 그것에 매인 libgtk-3/4-dev · libcairo2-dev · libsdl2-dev · libva-dev · mesa-common-dev …
+#    26개가 SekaiOS 에서 통째로 설치 불가였다 (2026-12-20 tests 없이 발견 — scripts/check-dev-installable.py 로 검사)
 #    3. 메타 패키지 sekai-labwc — labwc 세션에 필요한 것을 모두 끌어온다. 깔기만 해서는 합성기가 바뀌지
 #       않는다 (사용자가 고를 때: ~/.config/sekai/compositor 또는 /etc/sekai/compositor = labwc)
 #
@@ -17,11 +21,19 @@ P="$(cd "$SELF/../.." && pwd)"
 PKGDIR="$P/packages"
 BUILDER="${BUILDER:-sekai-main}"
 BPO="libwayland-client0 libwayland-server0 libwayland-cursor0 libwayland-egl1 libxkbcommon0 libxkbcommon-x11-0 libxkbregistry0 libxml2-16"
+BPO="$BPO libwayland-dev libwayland-bin libxkbcommon-dev libxkbcommon-x11-dev libxkbregistry-dev"   # 한 줄로 — ssh 명령에 그대로 들어간다
 
 say() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 
 say "빌드 기기($BUILDER)에서 labwc 묶음 가져오기"
-ssh "$BUILDER" 'cd ~/Project/SekaiOS/local/labwc-debs && ls *.deb' | grep -v -E -- '-dev_|-examples_|-tests_|dbgsym' > /tmp/labwc-pack.list
+ssh "$BUILDER" 'cd ~/Project/SekaiOS/local/labwc-debs && ls *.deb' > /tmp/labwc-all.list
+grep -v -E -- '-dev_|-examples_|-tests_|dbgsym' /tmp/labwc-all.list > /tmp/labwc-pack.list
+# -dev·-tests 는 실어 보내는 실행용 패키지와 판(파일 이름의 둘째 칸)이 같은 것만 — 옛 판 SceneFX -dev 가 여럿 남아 있다
+cut -d_ -f2 /tmp/labwc-pack.list | sort -u > /tmp/labwc-vers.list
+#   이름마다 가장 새 판 하나만 (옛 판 실행용도 남아 있어 판 맞추기만으로는 옛 -dev 가 줄줄이 따라왔다)
+grep -E -- '-dev_|-tests_' /tmp/labwc-all.list | grep -v dbgsym | while read -r f; do
+    grep -qxF "$(printf '%s' "$f" | cut -d_ -f2)" /tmp/labwc-vers.list && echo "$f"
+done | sort -t_ -k1,1 -k2,2V | awk -F_ '{last[$1]=$0} END{for (k in last) print last[k]}' >> /tmp/labwc-pack.list
 for f in $(cat /tmp/labwc-pack.list); do
     scp -q "$BUILDER:Project/SekaiOS/local/labwc-debs/$f" "$PKGDIR/"
 done

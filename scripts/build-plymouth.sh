@@ -55,7 +55,8 @@ chroot "$BR" /usr/bin/env -i HOME=/root PATH=/usr/sbin:/usr/bin:/sbin:/bin \
 mkdir -p "$PKGDIR"
 rm -f "$PKGDIR"/plymouth*_*.deb "$PKGDIR"/libplymouth*_*.deb
 for d in "$BR"/build/plymouth/*.deb; do
-    case "$(basename "$d")" in *-dbgsym_*|*-dev_*) continue ;; esac
+    # -dev 도 싣는다 — 데비안 libplymouth-dev 는 libplymouth5 (= 데비안 판) 을 요구해, 빼 두면 SekaiOS 에서 설치 불가였다 (2026-12-20)
+    case "$(basename "$d")" in *-dbgsym_*) continue ;; esac
     cp "$d" "$PKGDIR/"
     chown "${SUDO_UID:-0}:${SUDO_GID:-0}" "$PKGDIR/$(basename "$d")"
 done
