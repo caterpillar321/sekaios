@@ -1540,6 +1540,8 @@ class ExplorerWindow(ToastMixin, Gtk.ApplicationWindow):
         ids = {a: i + 1 for i, (_l, a) in enumerate(acts)}
         buttons = [("닫기", Gtk.ResponseType.CANCEL)] + [(label, ids[a]) for label, a in acts]
         default = ids.get("repair") or ids.get("ro") or ids.get("diag")
+        if diag["reason"] == "ioerror":
+            default = Gtk.ResponseType.CANCEL                   # 먼저 할 일은 케이블 확인
 
         def answer(r):
             act = next((a for a, i in ids.items() if i == r), None)
@@ -1548,7 +1550,7 @@ class ExplorerWindow(ToastMixin, Gtk.ApplicationWindow):
                 mountfix.mount_ro(dev, lambda path, err: self._mount_done(d, path, err, "읽기 전용으로 열지 못했습니다."))
             elif act == "repair":
                 self.toast(f"‘{d.name}’을(를) 고치는 중… (관리자 인증이 필요합니다)", 6)
-                mountfix.repair(dev, lambda ok, err: self._repair_done(d, ok, err))
+                mountfix.repair(dev, lambda ok, err: self._repair_done(d, ok, err, dev, diag))
             elif act == "diag":
                 self.toast("원인을 확인하는 중… (관리자 인증이 필요합니다)", 5)
                 mountfix.admin_diagnose(dev, diag, lambda nd, err: self._diag_done(d, dev, diag, nd, err, raw))
@@ -1568,7 +1570,10 @@ class ExplorerWindow(ToastMixin, Gtk.ApplicationWindow):
         if path:
             self.navigate(Gio.File.new_for_path(path).get_uri())
 
-    def _repair_done(self, d, ok, err):
+    def _repair_done(self, d, ok, err, dev, diag):
+        if isinstance(err, mountfix.DriveIOError):
+            self._mount_explain(d, dev, dict(diag, reason="ioerror", logs=[]), None)
+            return
         if err is not None:
             if "NotAuthorized" in err.message or "Dismissed" in err.message or "cancel" in err.message.lower():
                 return
@@ -1671,7 +1676,23 @@ class ExplorerWindow(ToastMixin, Gtk.ApplicationWindow):
     def eject_drive(self, d):
         op = Gtk.MountOperation(parent=self)
         name = d.name
-        root = d.root_uri
+        m, v = d.mount, d.volume
+        # USB 디스크는 연결을 풀고 전원까지 끈다 — 윈도우의 "안전하게 제거", 디스크 관리의 꺼내기와 같게. 연결만 풀면 장치는
+        #   켜진 채라 뽑는 순간 갑자기 사라진 것으로 기록된다 (2026-12-25). USB 메모리·카드(미디어를 빼는 것)는 하던 대로 eject
+        drv = v.get_drive() if v is not None else None
+        stop = (drv is not None and drv.can_stop() and not drv.is_media_removable()
+                and drv.get_start_stop_type() == Gio.DriveStartStopType.SHUTDOWN)
+        # 전원을 끄면 그 디스크의 다른 파티션도 함께 나간다 — 거기 열어 둔 탭도 비운다
+        roots = [d.root_uri]
+        if stop:
+            for o in drv.get_volumes():
+                om = o.get_mount()
+                if om is not None:
+                    roots.append(om.get_root().get_uri())
+        roots = [r for r in dict.fromkeys(roots) if r]
+
+        def inside(uri):
+            return any(_under(uri, r) for r in roots)
 
         def done(obj, res, how):
             try:
@@ -1686,22 +1707,23 @@ class ExplorerWindow(ToastMixin, Gtk.ApplicationWindow):
                     opener.error(self, f"‘{name}’을(를) 꺼낼 수 없습니다.", e.message)
                 return
             self.toast(f"이제 ‘{name}’을(를) 안전하게 제거할 수 있습니다.")
-            if _under(self.uri, root):
+            if inside(self.uri):
                 self.navigate(COMPUTER)
         # 지금 보는 폴더가 그 안이면 먼저 나온다 (열어 둔 감시 때문에 '사용 중'이 되지 않게).
         #   뒤쪽 탭도 — 그 탭의 감시·검색을 멈추고, 돌아오면 내 PC 로
-        if _under(self.uri, root) and self._page_name() == "folder":
+        if inside(self.uri) and self._page_name() == "folder":
             self.navigate(COMPUTER)
         for t in self.tabs:
-            if t is not self.tab and _under(t.uri, root):
+            if t is not self.tab and inside(t.uri):
                 for mm in (t.folder, t.search_model):
                     if mm is not None:
                         mm.stop()
                 if t.searcher is not None:
                     t.searcher.cancel()
                 t.gone = True
-        m, v = d.mount, d.volume
-        if m is not None and m.can_eject():
+        if stop:
+            drv.stop(Gio.MountUnmountFlags.NONE, op, None, done, "stop")
+        elif m is not None and m.can_eject():
             m.eject_with_operation(Gio.MountUnmountFlags.NONE, op, None, done, "eject_with_operation")
         elif v is not None and v.can_eject():
             v.eject_with_operation(Gio.MountUnmountFlags.NONE, op, None, done, "eject_with_operation")

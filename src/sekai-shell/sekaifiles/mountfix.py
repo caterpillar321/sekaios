@@ -5,6 +5,8 @@
 NTFS 볼륨의 "깨끗하게 닫히지 않음(dirty)" 표시 하나였다(ntfs3 는 이 표시가 있으면 쓰기로 연결하지 않는다).
 
 이유를 가리는 순서 (관리자 권한 없이):
+  0. 커널 기록에 이 디스크의 입출력 오류 — 꽂은 뒤로 하나라도 있으면 접촉·케이블·디스크 고장이 먼저다. "고치기"는 쓰기라서
+     권하지 않는다 (2026-12-25: USB 어댑터 접촉 불량인데 dirty 로만 보고 고치기를 권해, ntfsfix 의 쓰기가 멈춰 열기까지 매달렸다)
   1. udisks 의 블록 정보 — 파일 시스템이 아님(비었거나 알 수 없음), SekaiOS 가 읽지 못하는 형식
   2. NTFS 면 커널 기록 — "volume is dirty" · 최대 절전. 관리자(systemd-journal 그룹)만 읽을 수 있어,
      못 읽으면 "제대로 닫히지 않았거나 오류" 로 묶어 말한다
@@ -14,6 +16,7 @@ NTFS 볼륨의 "깨끗하게 닫히지 않음(dirty)" 표시 하나였다(ntfs3 
     꼼꼼하지는 않아 안내에 적는다). 관리자 인증은 udisks 가 묻는다
 """
 import os
+import re
 import subprocess
 import threading
 
@@ -89,12 +92,51 @@ def _kernel_reason(dev):
     return "none"
 
 
+def _disk_of(dev):
+    """/dev/sda1 → sda · /dev/nvme0n1p2 → nvme0n1 · /dev/mmcblk0p1 → mmcblk0. 이미 뽑혀 /sys 에 없어도 이름으로 안다"""
+    name = os.path.basename(os.path.realpath(dev))
+    m = re.fullmatch(r"((?:nvme\d+n|mmcblk)\d+)p\d+|((?:sd|vd|xvd|hd)[a-z]+)\d+", name)
+    return (m[1] or m[2]) if m else name
+
+
+def count_io_errors(lines, disk):
+    """커널 기록 줄들에서 이 디스크의 입출력 오류 수 — 마지막으로 꽂힌 뒤 것만 (sda 라는 이름은 다음 디스크가 물려받는다)"""
+    d = re.escape(disk)
+    attached = re.compile(rf"\[{d}\] Attached SCSI|\b{d}: mmc\d+:")      # USB·SATA 디스크 | SD 카드
+    # 뽑을 때 남는 "Synchronize Cache failed" 는 오류로 치지 않는다
+    bad = re.compile(rf"(?:I/O error|critical (?:target|medium|space allocation) error|Buffer I/O error)\b.*\bdev {d}(?:p?\d+)?\b")
+    n = 0
+    for line in lines:
+        if attached.search(line):
+            n = 0
+        elif bad.search(line):
+            n += 1
+    return n
+
+
+def io_errors(dev):
+    """이 디스크를 꽂은 뒤 커널이 남긴 입출력 오류 수 (기록을 못 읽으면 0)"""
+    disk = _disk_of(dev)
+    if disk.startswith("sr"):
+        return 0                                    # 광디스크 — 빈 디스크·음악 CD 도 읽기 오류를 남긴다
+    try:
+        r = subprocess.run(["journalctl", "-k", "-b", "-q", "--no-pager", "-o", "cat",
+                            "-g", f"(error.*dev {disk}|\\[{disk}\\] Attached SCSI|{disk}: mmc[0-9]+:)"],
+                           capture_output=True, text=True, timeout=6)
+    except (OSError, subprocess.TimeoutExpired):
+        return 0
+    return count_io_errors(r.stdout.splitlines(), disk)
+
+
 def diagnose(dev):
-    """{reason, fs, fsname} — reason: nofs · unsupported · dirty · hibernated · unclean · ntfs-unknown · other"""
+    """{reason, fs, fsname} — reason: ioerror · nofs · unsupported · dirty · hibernated · unclean · ntfs-unknown · other"""
     obj = _block_obj(dev)
     usage = _prop(obj, f"{UD}.Block", "IdUsage") if obj else None
     fs = (_prop(obj, f"{UD}.Block", "IdType") if obj else None) or ""
     res = {"reason": "other", "fs": fs, "fsname": FS_NAMES.get(fs, fs or "알 수 없음")}
+    if io_errors(dev):
+        res["reason"] = "ioerror"
+        return res
     if obj is None:
         return res
     if usage in ("", None) or (usage == "other" and fs in ("", "swap")):
@@ -136,15 +178,42 @@ def mount_ro(dev, cb):
     _async(fn, cb)
 
 
+class DriveIOError(Exception):
+    """고치는 중 디스크가 입출력 오류를 내기 시작했다"""
+
+
 def repair(dev, cb):
-    """고치기 (NTFS 는 ntfsfix) — cb(성공 bool | None, GLib.Error | None). 관리자 인증은 udisks 가 묻는다"""
+    """고치기 (NTFS 는 ntfsfix) — cb(성공 bool | None, GLib.Error | DriveIOError | None). 관리자 인증은 udisks 가 묻는다.
+    디스크가 오류를 내면 ntfsfix 는 커널 안에서 멈춰 몇 분씩 답이 없다 — 기록을 지켜보다 먼저 알린다 (cb 는 한 번만)"""
+    fired = threading.Event()
+    lock = threading.Lock()
+
+    def finish(out, err):
+        with lock:
+            if fired.is_set():
+                return
+            fired.set()
+        GLib.idle_add(lambda: cb(out, err) and False)
+
     def fn():
-        obj = _block_obj(dev)
-        if obj is None:
-            raise GLib.Error("장치를 찾지 못했습니다")
-        r = _call(obj, f"{UD}.Filesystem", "Repair", GLib.Variant("(a{sv})", ({},)), "(b)", 600000)
-        return r.unpack()[0]
-    _async(fn, cb)
+        try:
+            obj = _block_obj(dev)
+            if obj is None:
+                raise GLib.Error("장치를 찾지 못했습니다")
+            r = _call(obj, f"{UD}.Filesystem", "Repair", GLib.Variant("(a{sv})", ({},)), "(b)", 600000)
+            ok = r.unpack()[0]
+        except GLib.Error as e:
+            finish(None, DriveIOError() if io_errors(dev) else e)
+            return
+        # ntfsfix 가 됐다고 해도 뒤늦은 쓰기가 실패했을 수 있다
+        finish(None, DriveIOError()) if io_errors(dev) else finish(ok, None)
+
+    def watch():
+        while not fired.wait(3):
+            if io_errors(dev):
+                finish(None, DriveIOError())
+    threading.Thread(target=fn, daemon=True).start()
+    threading.Thread(target=watch, daemon=True).start()
 
 
 VOLCHECK = "/usr/libexec/sekai/sekai-volcheck"
@@ -192,6 +261,14 @@ def explain(name, diag, raw):
 
 def _explain(name, diag, raw):
     r, fsname = diag["reason"], diag["fsname"]
+    if r == "ioerror":
+        return (f"‘{name}’에서 읽기·쓰기 오류가 나고 있습니다",
+                "케이블이나 어댑터가 덜 꽂혔거나, 드라이브가 고장 나고 있을 수 있습니다.\n\n"
+                "  1. 드라이브를 뽑고 케이블을 끝까지 다시 꽂아 보세요.\n"
+                "  2. 그래도 같으면 다른 케이블·어댑터·USB 단자로 바꿔 보세요.\n"
+                "  3. 계속 오류가 나면 드라이브 고장일 수 있습니다. 중요한 자료부터 다른 곳에 복사하세요.\n\n"
+                "이 상태에서 고치거나 쓰면 자료가 더 망가질 수 있어 고치기는 하지 않습니다.",
+                [("읽기 전용으로 열기", "ro")] if diag.get("fs") else [])
     if r == "dirty":
         return (f"‘{name}’이(가) 제대로 닫히지 않은 채 분리되었습니다",
                 "윈도우에서 쓰던 중 전원이 꺼졌거나, 안전하게 제거하지 않고 뽑으면 이렇게 표시됩니다. "
