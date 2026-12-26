@@ -1552,14 +1552,15 @@ class ExplorerWindow(ToastMixin, Gtk.ApplicationWindow):
                 self.toast(f"‘{d.name}’을(를) 읽기 전용으로 여는 중…", 3)
                 mountfix.mount_ro(dev, lambda path, err: self._mount_done(d, path, err, "읽기 전용으로 열지 못했습니다.", diag))
             elif act == "repair":
-                self.toast(f"‘{d.name}’을(를) 고치는 중… (관리자 인증이 필요합니다)", 6)
+                self.toast(f"‘{d.name}’을(를) 고치는 중… 길면 1분쯤 걸립니다", 600)       # 끝나면 _repair_done 이 지운다
                 mountfix.repair(dev, lambda word: self._repair_done(d, word, dev, diag))
             elif act == "diag":
-                self.toast("원인을 확인하는 중… (관리자 인증이 필요합니다)", 5)
+                self.toast("원인을 확인하는 중… 길면 1분쯤 걸립니다", 600)
                 mountfix.admin_diagnose(dev, diag, lambda nd, err: self._diag_done(d, dev, diag, nd, err, raw))
         opener.ask(self, title, text, buttons, answer, kind=Gtk.MessageType.WARNING, default=default)
 
     def _diag_done(self, d, dev, diag, nd, err, raw):
+        self.toast_label.hide()
         if err:
             opener.error(self, "원인을 확인하지 못했습니다.", err)
         elif nd is not None:
@@ -1582,6 +1583,7 @@ class ExplorerWindow(ToastMixin, Gtk.ApplicationWindow):
     }
 
     def _repair_done(self, d, word, dev, diag):
+        self.toast_label.hide()
         if word is None:                                        # 인증 창을 닫았다
             return
         if word == "ok":

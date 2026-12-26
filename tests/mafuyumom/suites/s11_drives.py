@@ -2,6 +2,7 @@
 
 디스크는 커널의 scsi_debug 로 만든다 (램 위의 가짜 SCSI 디스크 — 오류를 처리하고 기록하는 커널은 진짜다).
   읽기 오류: opts=2 면 4660 섹터 · 쓰기 오류: debugfs 의 error 에 WRITE(10) 실패를 넣는다 (커널 6.7~)
+  응답 없음: opts=4 every_nth=1 이면 모든 명령을 무시한다 — 커널이 30초 뒤 포기한다
 VM 에서만 — 실기에서는 건너뛴다."""
 import time
 
@@ -44,7 +45,7 @@ def _hash(t, dev):
 
 
 def _unplug(t):
-    t.root(f"echo 0 > {S}/opts; umount /dev/$({FIND}) 2>/dev/null; true")
+    t.root(f"echo 0 > {S}/every_nth; echo 0 > {S}/opts; umount /dev/$({FIND}) 2>/dev/null; true")
     ok = t.wait(lambda: t.root("rmmod scsi_debug 2>/dev/null; ! test -d /sys/module/scsi_debug").ok, 8)
     t.root("rm -f /run/mm-dirty.py; systemctl start udisks2")
     return ok
@@ -147,3 +148,27 @@ def repair_write_error(t):
     t.expect(not t.sh(f"findmnt -nro TARGET {dev}").out.strip(), "디스크를 열지 않았다")
     log = t.root(f"journalctl -k -b -o cat | grep 'dev {dev[5:]}' | grep -c WRITE").out.strip()
     t.expect(log not in ("", "0"), f"커널이 쓰기 오류를 남겼다 ({log}줄)")
+
+
+@test("고장 드라이브: 고치는 도중 디스크가 응답을 멈춤 → 끝난 척하지 않는다", suite="drives", timeout=300, slow=True)
+def repair_hang(t):
+    dev = _drive(t)
+    _plug(t, dev)
+    _open(t)
+    _dialog(t, "제대로 닫히지 않은 채")
+    t.root(f"sync; echo 3 > /proc/sys/vm/drop_caches; echo 4 > {S}/opts; echo 1 > {S}/every_nth")
+    _press(t, "고치고 열기")
+    t.auth()
+    t0 = time.time()
+    time.sleep(3)
+    t.shot("기다리는중")
+    # 디스크가 끝내 답하지 않으면 '응답하지 않습니다', 커널이 포기한 오류로 고치기가 끝났으면 '읽기·쓰기 오류'
+    w = t.ui.wait(app=FILES, role="label", name_re="응답하지 않습니다|읽기·쓰기 오류가 나고", timeout=100)
+    t.shot("안내")
+    t.expect(w, "1분 남짓 안에 맞는 안내 창이 떴다")
+    t.expect(not t.ui.find(app=FILES, role="label", name_re="고치는 중…"), "'고치는 중' 알림이 사라졌다")
+    left = t.sh("ps -eo stat,comm | grep -E 'ntfs(fix|-3g)'").out.strip()
+    t.note(f"{time.time() - t0:.0f}초 뒤: {w['name']} | 남은 것: {left or '없음'}")
+    if left:
+        t.expect("응답하지 않습니다" in w["name"], "아직 남아 있으면 그렇게 말한다")
+    t.expect(not t.sh(f"findmnt -nro TARGET {dev}").out.strip(), "디스크를 열지 않았다")

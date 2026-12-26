@@ -3,6 +3,8 @@
 import os
 import re
 import subprocess
+import tempfile
+import time
 
 ENV = dict(os.environ, LANG="C.UTF-8", LC_ALL="C.UTF-8", PATH="/usr/sbin:/usr/bin:/sbin:/bin")
 
@@ -39,3 +41,36 @@ def io_errors(dev):
         return None
     lines = r.stdout.splitlines()
     return count_io_errors(lines, disk) if r.returncode == 0 and lines else None
+
+
+def _stop(p):
+    """끝내기 — 정말 끝났으면 True (디스크가 답하지 않으면 SIGKILL 도 커널 안에서 기다린다)"""
+    for sig, wait in ((p.terminate, 2), (p.kill, 3)):
+        sig()
+        try:
+            p.wait(wait)
+            return True
+        except subprocess.TimeoutExpired:
+            pass
+    return False
+
+
+def guarded(cmd, dev, end):
+    """cmd 를 돌리며 디스크를 지켜본다 — (끝난 값 | None, 표준 출력, 멈춘 까닭 None | "ioerror" | "stuck").
+    디스크를 건드리는 일은 여는 것 하나까지 모두 이것으로 — 답하지 않는 디스크는 open() 만으로도 몇 분씩 붙잡아, 지켜봐야 할
+    도우미가 먼저 멈췄다 (2026-12-26 VM). end: 여기까지 안 끝나면 응답이 없는 것으로 (time.monotonic)"""
+    with tempfile.TemporaryFile() as f:
+        p = subprocess.Popen(cmd, env=ENV, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.DEVNULL)
+        while True:
+            try:
+                rc = p.wait(1)
+            except subprocess.TimeoutExpired:
+                rc = None
+            late = rc is None and time.monotonic() > end
+            if io_errors(dev) or late:
+                if rc is None and not _stop(p):
+                    return None, "", "stuck"
+                return None, "", "stuck" if late else "ioerror"
+            if rc is not None:
+                f.seek(0)
+                return rc, f.read().decode("utf-8", "replace"), None
