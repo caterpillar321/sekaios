@@ -1,0 +1,6 @@
+# 탐색기의 "읽기 전용으로 열기"가 디스크에 정말 아무것도 쓰지 않게 — 형식마다 "저널을 재생하지 않기" 옵션을 udisks 가 받게 한다.
+#   ro 만으로는 커널이 덜 끝난 저널을 디스크에 써 넣는다 (2026-12-26 VM: ext4·xfs·btrfs·f2fs 가 씀, ntfs3 는 안 씀).
+#   ext4 의 noload 는 udisks 가 원래 받는다. 목록은 udisks 2.10 의 기본값 + 마지막 하나 (이 변수는 기본값을 통째로 바꾼다)
+SUBSYSTEM=="block", ENV{ID_FS_TYPE}=="btrfs", ENV{UDISKS_MOUNT_OPTIONS_BTRFS_ALLOW}="compress,compress-force,datacow,nodatacow,datasum,nodatasum,autodefrag,noautodefrag,degraded,device,discard,nodiscard,subvol,subvolid,space_cache,rescue=nologreplay"
+SUBSYSTEM=="block", ENV{ID_FS_TYPE}=="xfs", ENV{UDISKS_MOUNT_OPTIONS_XFS_ALLOW}="discard,nodiscard,inode32,largeio,wsync,norecovery"
+SUBSYSTEM=="block", ENV{ID_FS_TYPE}=="f2fs", ENV{UDISKS_MOUNT_OPTIONS_F2FS_ALLOW}="discard,nodiscard,compress_algorithm,compress_log_size,compress_extension,alloc_mode,norecovery"

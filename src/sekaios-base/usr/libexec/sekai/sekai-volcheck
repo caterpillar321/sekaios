@@ -11,6 +11,7 @@
 #  출력 (한 줄에 하나):
 #    REASON dirty|hibernated|unclean|corrupt|unknown
 #    FS <형식|->
+#    IOERR <꽂은 뒤 입출력 오류 수>    (기록을 못 읽으면 이 줄이 없다)
 #    LOG <커널 기록 한 줄>            (최대 4줄)
 #    ERROR <설명>
 #  인자는 장치 경로 하나만 받는다 — 관리자 권한으로 도는 프로그램이라 바깥에서 다른 것을 넘길 수 없게.
@@ -21,7 +22,9 @@ import stat
 import subprocess
 import sys
 
-ENV = dict(os.environ, LANG="C.UTF-8", LC_ALL="C.UTF-8", PATH="/usr/sbin:/usr/bin:/sbin:/bin")
+sys.dont_write_bytecode = True              # root 로 돌며 /usr 에 __pycache__ 를 남기지 않게
+from volio import ENV, io_errors  # noqa: E402
+
 DEV_RE = re.compile(r"^/dev/(sd[a-z]+[0-9]*|nvme[0-9]+n[0-9]+(p[0-9]+)?|mmcblk[0-9]+(p[0-9]+)?|vd[a-z]+[0-9]*|"
                     r"dm-[0-9]+|loop[0-9]+(p[0-9]+)?|sr[0-9]+)$")
 PROBE = {14: "hibernated", 15: "unclean", 13: "corrupt"}
@@ -53,10 +56,13 @@ def main():
     if not ok:
         out("ERROR", "드라이브 장치를 찾지 못했습니다")
         return 1
+    n = io_errors(dev)
+    if n is not None:
+        out("IOERR", n)
     fs = run(["blkid", "-o", "value", "-s", "TYPE", dev]).stdout.strip()
     out("FS", fs or "-")
     reason = "unknown"
-    if fs == "ntfs":
+    if fs == "ntfs" and not n:                    # 오류가 나는 디스크는 더 읽히지 않는다
         rc = run(["ntfs-3g.probe", "--readwrite", dev], timeout=60).returncode
         reason = PROBE.get(rc, reason)
     name = os.path.basename(dev)

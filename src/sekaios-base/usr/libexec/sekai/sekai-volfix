@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+# ═══════════════════════════════════════════════════════════════
+#  SekaiOS NTFS 고치기 — 관리자 권한 (pkexec, 파일 탐색기의 "고치고 열기")
+#
+#    sekai-volfix /dev/sdb1
+#
+#  udisks 의 Repair 대신 쓰는 까닭 (2026-12-26 VM 에서 확인): udisks 작업의 Cancel 은 받아만 주고 ntfsfix 를 멈추지 않는다.
+#  고치기는 쓰기라서, 디스크가 입출력 오류를 내면 바로 멈춰야 한다.
+#    1. 고치기 전: 커널 기록에 오류가 있거나 기록을 못 읽으면 시작하지 않는다. 윈도우 최대 절전·손상이어도
+#    2. 고치는 동안: 1초마다 기록을 보고 오류가 나면 ntfsfix 를 끝낸다. 3분 넘게 답이 없어도
+#    3. 끝난 뒤: 뒤늦은 쓰기까지 내보내고 한 번 더 본다
+#  출력 한 줄: RESULT ok | failed | ioerror | stuck | nolog | hibernated | unclean | corrupt | busy | notntfs | error
+#    stuck = 끝내라고 했지만 디스크가 답하지 않아 ntfsfix 가 커널 안에 남아 있다 (드라이브를 뽑으면 끝난다)
+#  인자는 장치 경로 하나만 받는다.
+# ═══════════════════════════════════════════════════════════════
+import os
+import re
+import stat
+import subprocess
+import sys
+import time
+
+sys.dont_write_bytecode = True              # root 로 돌며 /usr 에 __pycache__ 를 남기지 않게
+from volio import ENV, io_errors  # noqa: E402
+
+DEV_RE = re.compile(r"/dev/(sd[a-z]+[0-9]*|nvme[0-9]+n[0-9]+(p[0-9]+)?|mmcblk[0-9]+(p[0-9]+)?|vd[a-z]+[0-9]*|"
+                    r"dm-[0-9]+|loop[0-9]+(p[0-9]+)?)")
+PROBE = {14: "hibernated", 15: "unclean", 13: "corrupt"}
+LIMIT = 180
+
+
+def result(word):
+    print("RESULT", word, flush=True)
+    return 0 if word == "ok" else 1
+
+
+def stop(p):
+    """끝내기 — 정말 끝났으면 True"""
+    for sig, wait in ((p.terminate, 2), (p.kill, 3)):
+        sig()
+        try:
+            p.wait(wait)
+            return True
+        except subprocess.TimeoutExpired:
+            pass
+    return False
+
+
+def guarded(cmd, dev):
+    """cmd 를 돌리며 디스크를 지켜본다 — (끝난 값 | None, 멈춘 까닭 | None)"""
+    p = subprocess.Popen(cmd, env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    end = time.monotonic() + LIMIT
+    while True:
+        try:
+            rc = p.wait(1)
+        except subprocess.TimeoutExpired:
+            rc = None
+        if io_errors(dev) or (rc is None and time.monotonic() > end):
+            return None, "ioerror" if rc is not None or stop(p) else "stuck"
+        if rc is not None:
+            return rc, None
+
+
+def main():
+    os.umask(0o022)
+    if len(sys.argv) != 2 or os.geteuid() != 0:
+        return result("error")
+    dev = os.path.realpath(sys.argv[1])
+    try:
+        if not DEV_RE.fullmatch(dev) or not stat.S_ISBLK(os.stat(dev).st_mode):
+            return result("error")
+    except OSError:
+        return result("error")
+    n = io_errors(dev)
+    if n is None:
+        return result("nolog")
+    if n:
+        return result("ioerror")
+    try:
+        os.close(os.open(dev, os.O_RDONLY | os.O_EXCL | os.O_CLOEXEC))       # 연결돼 있거나 다른 것이 쓰는 중이면 실패
+    except OSError:
+        return result("busy")
+    r = subprocess.run(["lsblk", "-dnro", "FSTYPE", dev], env=ENV, capture_output=True, text=True, timeout=20)
+    if r.stdout.strip() != "ntfs":
+        return result("notntfs")
+    for cmd in (["ntfs-3g.probe", "--readwrite", dev], ["ntfsfix", "-d", dev], ["blockdev", "--flushbufs", dev]):
+        rc, why = guarded(cmd, dev)
+        if why:
+            return result(why)
+        if cmd[0] == "ntfs-3g.probe":
+            if rc in PROBE:
+                return result(PROBE[rc])
+        elif rc:
+            return result("failed")
+    return result("ok")
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(e, file=sys.stderr)
+        sys.exit(result("error"))

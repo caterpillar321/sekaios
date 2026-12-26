@@ -1503,6 +1503,9 @@ class ExplorerWindow(ToastMixin, Gtk.ApplicationWindow):
             return
         if d.volume is None:
             return
+        if d.volume.get_identifier("unix-device") in mountfix.repairing:
+            self.toast(f"‘{d.name}’을(를) 고치는 중입니다. 끝나면 열립니다.", 4)
+            return
         op = Gtk.MountOperation(parent=self)
         self.toast(f"‘{d.name}’에 연결하는 중…", 3)
 
@@ -1539,7 +1542,7 @@ class ExplorerWindow(ToastMixin, Gtk.ApplicationWindow):
             return
         ids = {a: i + 1 for i, (_l, a) in enumerate(acts)}
         buttons = [("닫기", Gtk.ResponseType.CANCEL)] + [(label, ids[a]) for label, a in acts]
-        default = ids.get("repair") or ids.get("ro") or ids.get("diag")
+        default = ids.get("repair") or (ids.get("diag") if not diag.get("ioknown") else None) or ids.get("ro") or ids.get("diag")
         if diag["reason"] == "ioerror":
             default = Gtk.ResponseType.CANCEL                   # 먼저 할 일은 케이블 확인
 
@@ -1547,10 +1550,10 @@ class ExplorerWindow(ToastMixin, Gtk.ApplicationWindow):
             act = next((a for a, i in ids.items() if i == r), None)
             if act == "ro":
                 self.toast(f"‘{d.name}’을(를) 읽기 전용으로 여는 중…", 3)
-                mountfix.mount_ro(dev, lambda path, err: self._mount_done(d, path, err, "읽기 전용으로 열지 못했습니다."))
+                mountfix.mount_ro(dev, lambda path, err: self._mount_done(d, path, err, "읽기 전용으로 열지 못했습니다.", diag))
             elif act == "repair":
                 self.toast(f"‘{d.name}’을(를) 고치는 중… (관리자 인증이 필요합니다)", 6)
-                mountfix.repair(dev, lambda ok, err: self._repair_done(d, ok, err, dev, diag))
+                mountfix.repair(dev, lambda word: self._repair_done(d, word, dev, diag))
             elif act == "diag":
                 self.toast("원인을 확인하는 중… (관리자 인증이 필요합니다)", 5)
                 mountfix.admin_diagnose(dev, diag, lambda nd, err: self._diag_done(d, dev, diag, nd, err, raw))
@@ -1562,31 +1565,33 @@ class ExplorerWindow(ToastMixin, Gtk.ApplicationWindow):
         elif nd is not None:
             self._mount_explain(d, dev, nd, raw)
 
-    def _mount_done(self, d, path, err, fail_title):
+    def _mount_done(self, d, path, err, fail_title, diag):
         if err is not None:
             if not err.matches(Gio.io_error_quark(), Gio.IOErrorEnum.FAILED_HANDLED) and "NotAuthorized" not in err.message:
                 opener.error(self, f"‘{d.name}’을(를) {fail_title}", err.message)
             return
         if path:
             self.navigate(Gio.File.new_for_path(path).get_uri())
+            if diag.get("fs") in mountfix.NO_REPLAY:
+                self.toast("디스크를 바꾸지 않고 열었습니다. 뽑히기 직전에 저장한 파일은 보이지 않을 수 있습니다.", 8)
 
-    def _repair_done(self, d, ok, err, dev, diag):
-        if isinstance(err, mountfix.DriveIOError):
-            self._mount_explain(d, dev, dict(diag, reason="ioerror", logs=[]), None)
+    _REPAIR_FAIL = {
+        "failed": "이 도구로는 고칠 수 없는 오류가 있습니다. 윈도우에서 디스크 검사(chkdsk /f)를 해 보세요. 읽기 전용으로는 열 수 있습니다.",
+        "nolog": "시스템 기록을 읽지 못해 드라이브에 고장이 있는지 알 수 없습니다. 안전을 위해 고치지 않았습니다.",
+        "busy": "다른 프로그램이 이 드라이브를 쓰고 있습니다. 잠시 뒤 다시 해 보세요.",
+    }
+
+    def _repair_done(self, d, word, dev, diag):
+        if word is None:                                        # 인증 창을 닫았다
             return
-        if err is not None:
-            if "NotAuthorized" in err.message or "Dismissed" in err.message or "cancel" in err.message.lower():
-                return
+        if word == "ok":
+            self.toast(f"‘{d.name}’을(를) 고쳤습니다. 여는 중…", 3)
+            self.open_drive(d)
+        elif word in ("ioerror", "stuck", "hibernated", "unclean", "corrupt"):
+            self._mount_explain(d, dev, dict(diag, reason=word, logs=[]), None)
+        else:
             opener.error(self, f"‘{d.name}’을(를) 고치지 못했습니다.",
-                         "윈도우에서 디스크 검사(chkdsk)를 해 보세요.\n\n자세한 내용: " + err.message)
-            return
-        if not ok:
-            opener.error(self, f"‘{d.name}’을(를) 다 고치지 못했습니다.",
-                         "이 도구로는 고칠 수 없는 오류가 있습니다. 윈도우에서 디스크 검사(chkdsk /f)를 해 보세요. "
-                         "읽기 전용으로는 열 수 있습니다.")
-            return
-        self.toast(f"‘{d.name}’을(를) 고쳤습니다. 여는 중…", 3)
-        self.open_drive(d)
+                         self._REPAIR_FAIL.get(word, "윈도우에서 디스크 검사(chkdsk)를 해 보세요."))
 
     # ── 내장 드라이브 쓰기 허용 (sekai-drives — 윈도우 시스템 C:·리눅스 드라이브는 처음엔 읽기 전용) ──
     @staticmethod

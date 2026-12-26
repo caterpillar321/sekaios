@@ -11,9 +11,10 @@ NTFS 볼륨의 "깨끗하게 닫히지 않음(dirty)" 표시 하나였다(ntfs3 
   2. NTFS 면 커널 기록 — "volume is dirty" · 최대 절전. 관리자(systemd-journal 그룹)만 읽을 수 있어,
      못 읽으면 "제대로 닫히지 않았거나 오류" 로 묶어 말한다
 할 수 있는 일:
-  - 읽기 전용으로 열기 — udisks Filesystem.Mount(options=ro). ntfs3 는 dirty 볼륨도 읽기 전용이면 연결한다
-  - 고치고 열기 — udisks Filesystem.Repair (NTFS 는 ntfsfix: dirty 표시를 지우고 기록 파일을 비운다 — chkdsk 만큼
-    꼼꼼하지는 않아 안내에 적는다). 관리자 인증은 udisks 가 묻는다
+  - 읽기 전용으로 열기 — udisks Filesystem.Mount(ro + 저널을 재생하지 않는 옵션, NO_REPLAY). ntfs3 는 dirty 볼륨도
+    읽기 전용이면 연결한다
+  - 고치고 열기 — 관리자 도우미 sekai-volfix (ntfsfix: dirty 표시를 지우고 기록 파일을 비운다 — chkdsk 만큼 꼼꼼하지는
+    않아 안내에 적는다). 디스크가 오류를 내면 도우미가 바로 멈춘다. 기록을 못 읽는 계정이면 관리자 확인을 먼저 권한다
 """
 import os
 import re
@@ -115,26 +116,29 @@ def count_io_errors(lines, disk):
 
 
 def io_errors(dev):
-    """이 디스크를 꽂은 뒤 커널이 남긴 입출력 오류 수 (기록을 못 읽으면 0)"""
+    """이 디스크를 꽂은 뒤 커널이 남긴 입출력 오류 수 — 기록을 못 읽으면 None. 일반 계정은 커널 기록을 못 읽는데, 그때
+    journalctl 은 오류 없이 빈 답만 준다. 모르는 것을 '오류 없음'으로 치면 고장 난 디스크에 고치기를 권하게 된다"""
     disk = _disk_of(dev)
     if disk.startswith("sr"):
         return 0                                    # 광디스크 — 빈 디스크·음악 CD 도 읽기 오류를 남긴다
     try:
-        r = subprocess.run(["journalctl", "-k", "-b", "-q", "--no-pager", "-o", "cat",
-                            "-g", f"(error.*dev {disk}|\\[{disk}\\] Attached SCSI|{disk}: mmc[0-9]+:)"],
-                           capture_output=True, text=True, timeout=6)
+        r = subprocess.run(["journalctl", "-k", "-b", "-q", "--no-pager", "-o", "cat"],
+                           capture_output=True, text=True, errors="replace", timeout=6)
     except (OSError, subprocess.TimeoutExpired):
-        return 0
-    return count_io_errors(r.stdout.splitlines(), disk)
+        return None
+    lines = r.stdout.splitlines()
+    return count_io_errors(lines, disk) if r.returncode == 0 and lines else None      # 커널 기록이 비는 일은 없다
 
 
 def diagnose(dev):
-    """{reason, fs, fsname} — reason: ioerror · nofs · unsupported · dirty · hibernated · unclean · ntfs-unknown · other"""
+    """{reason, fs, fsname, ioknown} — ioknown: 입출력 오류가 있었는지 아는가. reason: ioerror · nofs · unsupported · dirty · hibernated · unclean · ntfs-unknown · other"""
     obj = _block_obj(dev)
     usage = _prop(obj, f"{UD}.Block", "IdUsage") if obj else None
     fs = (_prop(obj, f"{UD}.Block", "IdType") if obj else None) or ""
     res = {"reason": "other", "fs": fs, "fsname": FS_NAMES.get(fs, fs or "알 수 없음")}
-    if io_errors(dev):
+    n = io_errors(dev)
+    res["ioknown"] = n is not None
+    if n:
         res["reason"] = "ioerror"
         return res
     if obj is None:
@@ -166,54 +170,46 @@ def _async(fn, cb):
     threading.Thread(target=work, daemon=True).start()
 
 
+# 읽기 전용이어도 커널은 덜 끝난 저널을 디스크에 써 넣는다 — 형식마다 그것까지 막는 옵션 (ntfs3·exfat·fat 은 ro 로 충분).
+#   ext 밖의 것은 udev 규칙(62-sekai-mount-noreplay.rules)이 udisks 에 허용해 둔다
+NO_REPLAY = {"ext3": "noload", "ext4": "noload", "xfs": "norecovery", "f2fs": "norecovery", "btrfs": "rescue=nologreplay"}
+
+
 def mount_ro(dev, cb):
-    """읽기 전용으로 연결 — cb(연결 위치 | None, GLib.Error | None)"""
+    """디스크에 아무것도 쓰지 않고 읽기 전용으로 연결 — cb(연결 위치 | None, GLib.Error | None)"""
     def fn():
         obj = _block_obj(dev)
         if obj is None:
             raise GLib.Error("장치를 찾지 못했습니다")
+        extra = NO_REPLAY.get(_prop(obj, f"{UD}.Block", "IdType"))
         r = _call(obj, f"{UD}.Filesystem", "Mount",
-                  GLib.Variant("(a{sv})", ({"options": GLib.Variant("s", "ro")},)), "(s)", 60000)
+                  GLib.Variant("(a{sv})", ({"options": GLib.Variant("s", f"ro,{extra}" if extra else "ro")},)), "(s)", 60000)
         return r.unpack()[0]
     _async(fn, cb)
 
 
-class DriveIOError(Exception):
-    """고치는 중 디스크가 입출력 오류를 내기 시작했다"""
+VOLFIX = "/usr/libexec/sekai/sekai-volfix"
+repairing = set()               # 고치는 중인 장치 — 그동안 열지 않는다
 
 
 def repair(dev, cb):
-    """고치기 (NTFS 는 ntfsfix) — cb(성공 bool | None, GLib.Error | DriveIOError | None). 관리자 인증은 udisks 가 묻는다.
-    디스크가 오류를 내면 ntfsfix 는 커널 안에서 멈춰 몇 분씩 답이 없다 — 기록을 지켜보다 먼저 알린다 (cb 는 한 번만)"""
-    fired = threading.Event()
-    lock = threading.Lock()
-
-    def finish(out, err):
-        with lock:
-            if fired.is_set():
-                return
-            fired.set()
-        GLib.idle_add(lambda: cb(out, err) and False)
-
-    def fn():
+    """고치기 (NTFS) — cb(결과). 결과는 sekai-volfix 의 RESULT 낱말, 인증 창을 닫으면 None.
+    udisks 의 Repair 는 쓰지 않는다 — 취소를 받아만 주고 멈추지 않아, 디스크가 오류를 내도 뒤에서 계속 쓴다"""
+    def work():
         try:
-            obj = _block_obj(dev)
-            if obj is None:
-                raise GLib.Error("장치를 찾지 못했습니다")
-            r = _call(obj, f"{UD}.Filesystem", "Repair", GLib.Variant("(a{sv})", ({},)), "(b)", 600000)
-            ok = r.unpack()[0]
-        except GLib.Error as e:
-            finish(None, DriveIOError() if io_errors(dev) else e)
-            return
-        # ntfsfix 가 됐다고 해도 뒤늦은 쓰기가 실패했을 수 있다
-        finish(None, DriveIOError()) if io_errors(dev) else finish(ok, None)
+            r = subprocess.run(["pkexec", VOLFIX, dev], capture_output=True, text=True)
+            word = next((ln.split()[1] for ln in r.stdout.splitlines() if ln.startswith("RESULT ")), "error")
+            if r.returncode in (126, 127) and word == "error":
+                word = None                          # 인증 취소 · 거부
+        except OSError:
+            word = "error"
 
-    def watch():
-        while not fired.wait(3):
-            if io_errors(dev):
-                finish(None, DriveIOError())
-    threading.Thread(target=fn, daemon=True).start()
-    threading.Thread(target=watch, daemon=True).start()
+        def tell():
+            repairing.discard(dev)
+            cb(word)
+        GLib.idle_add(lambda: tell() and False)
+    repairing.add(dev)
+    threading.Thread(target=work, daemon=True).start()
 
 
 VOLCHECK = "/usr/libexec/sekai/sekai-volcheck"
@@ -238,6 +234,10 @@ def admin_diagnose(dev, diag, cb):
             kind, _, rest = line.partition(" ")
             if kind == "REASON":
                 d["reason"] = {"unknown": d["reason"] if d["reason"] != "ntfs-unknown" else "other"}.get(rest, rest)
+            elif kind == "IOERR":
+                d["ioknown"] = True
+                if rest != "0":
+                    d["reason"] = "ioerror"
             elif kind == "LOG":
                 d["logs"].append(rest)
             elif kind == "ERROR":
@@ -256,11 +256,22 @@ def explain(name, diag, raw):
         acts = [("원인 자세히 확인", "diag")] + acts
     if diag["reason"] == "corrupt":
         acts = [a for a in acts if a[1] != "repair"]
+    if any(a[1] == "repair" for a in acts) and not diag.get("ioknown"):
+        # 디스크가 오류를 내고 있는지 모른다 — 관리자 확인으로 안 다음에만 고치기를 권한다
+        acts = [a for a in acts if a[1] != "repair"]
+        text += ("\n\n이 계정으로는 시스템 기록을 볼 수 없어, 드라이브에 고장이 있는지 아직 모릅니다. "
+                 "고치려면 먼저 '원인 자세히 확인'을 누르세요." if not diag.get("checked") else
+                 "\n\n시스템 기록을 읽지 못해 드라이브에 고장이 있는지 알 수 없습니다. 그래서 고치기는 권하지 않습니다.")
     return title, text, acts
 
 
 def _explain(name, diag, raw):
     r, fsname = diag["reason"], diag["fsname"]
+    if r == "stuck":
+        return (f"‘{name}’이(가) 응답하지 않습니다",
+                "고치는 중에 드라이브가 응답을 멈춰 고치기를 중단시켰지만, 아직 끝나지 않았습니다. "
+                "지금은 이 드라이브를 열지 마세요.\n\n"
+                "드라이브를 뽑으면 끝납니다. 케이블을 끝까지 다시 꽂거나 다른 케이블·어댑터로 바꾼 뒤 열어 보세요.", [])
     if r == "ioerror":
         return (f"‘{name}’에서 읽기·쓰기 오류가 나고 있습니다",
                 "케이블이나 어댑터가 덜 꽂혔거나, 드라이브가 고장 나고 있을 수 있습니다.\n\n"
