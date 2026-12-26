@@ -23,7 +23,7 @@ from sekaishell.appkit import ToastMixin  # noqa: E402
 from . import mountfix, opener  # noqa: E402
 from .addressbar import AddressBar  # noqa: E402
 from .common import (COMPUTER, HOME, TRASH, archive, copy_text, count_text, crumbs, drive_letters,  # noqa: E402
-                     dbg, edit_text, favorites, fileops, fit_pixbuf, fmt_size, gfile_of, home_dir, icons,
+                     dbg, edit_text, favorites, fileops, fileundo, fit_pixbuf, fmt_size, gfile_of, home_dir, icons,
                      image, is_in_trash, is_special, list_drives, local_path, location_icon, mount_names, norm_uri,
                      parse_location, popup_below, properties, quote_path, split_ext, theme_icon, thumbable, thumbs,
                      title_of, uri_of_path, SORT_LABELS)
@@ -1820,6 +1820,39 @@ class ExplorerWindow(ToastMixin, Gtk.ApplicationWindow):
             self._try_select()
         return done
 
+    # 되돌리기 · 다시 실행 (sekaishell.fileundo — 어느 창에서 한 일이든)
+    def undo(self):
+        self._undo_run("undo", "되돌렸습니다", "되돌릴 작업이 없습니다")
+
+    def redo(self):
+        self._undo_run("redo", "다시 실행했습니다", "다시 실행할 작업이 없습니다")
+
+    def _undo_run(self, what, said, none):
+        if fileundo is None:
+            return
+        if not getattr(fileundo, "can_" + what)():
+            self.toast(none, 2)
+            return
+
+        def done(ok, results, label):
+            if not ok:
+                return                          # 취소했거나 하나도 못 했다 — 까닭은 이미 창이 말했다
+            self.toast(f"{label}{fileops.josa(label, '을')} {said}", 3)
+            here = [f.get_uri() for f in results
+                    if f.get_parent() is not None and f.get_parent().get_uri() == self.uri]
+            if here and not self.searching:
+                self._want_select = (set(here), False)
+                self._try_select()
+        getattr(fileundo, what)(self, self.app.track(done))
+
+    def _undo_items(self, m):
+        """메뉴의 "실행 취소: 이동" · "다시 실행: 이동" — 무엇을 되돌리는지 보이게"""
+        u = fileundo.can_undo() if fileundo is not None else None
+        r = fileundo.can_redo() if fileundo is not None else None
+        _mitem(m, f"실행 취소: {u}" if u else "실행 취소", self.undo, ["edit-undo-symbolic"], "Ctrl+Z", bool(u))
+        if r:
+            _mitem(m, f"다시 실행: {r}", self.redo, ["edit-redo-symbolic"], "Ctrl+Y")
+
     def cut(self):
         self._to_clipboard(True)
 
@@ -2469,6 +2502,8 @@ class ExplorerWindow(ToastMixin, Gtk.ApplicationWindow):
             _mitem(m, label, cb, icon, None, b.get_sensitive(), submenu=sub() if sub else None)
         if hidden:
             _sep(m)
+        self._undo_items(m)
+        _sep(m)
         _mitem(m, "모두 선택", self.select_all, ["edit-select-all-symbolic"], "Ctrl+A", folder or self._page_name() == "home")
         _mitem(m, "선택 안 함", self.unselect_all, ["edit-clear-symbolic"])
         _mitem(m, "선택 영역 반전", self.invert_selection, ["edit-select-symbolic"], None, folder)
@@ -2584,6 +2619,7 @@ class ExplorerWindow(ToastMixin, Gtk.ApplicationWindow):
         _mitem(m, "새로 고침", self.refresh, ["view-refresh-symbolic"], "F5")
         _sep(m)
         if in_trash:
+            self._undo_items(m)
             _mitem(m, "휴지통 비우기", self.empty_trash, ["user-trash-full-symbolic"], None,
                    fileops is not None and self.model.count() > 0)
             _sep(m)
@@ -2595,6 +2631,7 @@ class ExplorerWindow(ToastMixin, Gtk.ApplicationWindow):
             return m
         writable = self._dest_dir() is not None and fileops is not None
         _mitem(m, "붙여넣기", self.paste, ["edit-paste-symbolic"], "Ctrl+V", writable and self._can_paste)
+        self._undo_items(m)
         _sep(m)
         _mitem(m, "새로 만들기", icon=["list-add-symbolic"], submenu=self._new_submenu())
         _sep(m)
@@ -2790,7 +2827,13 @@ class ExplorerWindow(ToastMixin, Gtk.ApplicationWindow):
             self.address.begin_edit()
             return True
         if editing:
-            return False
+            return False                        # 글 칸의 Ctrl+Z 는 그 칸의 것
+        if ctrl and kv == K.KEY_z:
+            self.redo() if shift else self.undo()
+            return True
+        if ctrl and not shift and kv == K.KEY_y:
+            self.redo()
+            return True
         # 탐색 창 · 단추에 초점이 있으면 그 위젯이 알아서 (Enter 로 행 열기 · 단추 누르기)
         if focus is not None and (focus.get_ancestor(NavPane) is not None or isinstance(focus, Gtk.Button)):
             if alt and ev.keyval in (K.KEY_Return, K.KEY_KP_Enter):

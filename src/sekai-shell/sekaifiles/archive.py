@@ -1124,6 +1124,7 @@ def _compress_job(job, paths):
             os.rename(tmp, final)
             break
     job.results.append(Gio.File.new_for_path(final))
+    job.steps.append(("N", job.results[-1]))         # 되돌리면 만든 zip 을 휴지통으로 (sekaishell.fileundo)
     return True
 
 

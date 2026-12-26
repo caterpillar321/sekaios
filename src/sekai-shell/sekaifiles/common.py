@@ -34,6 +34,7 @@ def _optional(name):
 
 
 fileops = _optional("sekaishell.fileops")
+fileundo = _optional("sekaishell.fileundo")
 thumbs = _optional("sekaifiles.thumbs")
 archive = _optional("sekaifiles.archive")
 properties = _optional("sekaifiles.properties")

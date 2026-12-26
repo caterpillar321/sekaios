@@ -30,6 +30,8 @@ new_folder(dir_gfile, parent=None) -> Gio.File | None       "새 폴더", "새 �
 new_text_file(dir_gfile, parent=None) -> Gio.File | None    "새 텍스트 문서.txt", "새 텍스트 문서 (2).txt", …
     만들지 못하면 오류 창을 띄우고 None
 
+되돌리기 · 다시 실행은 fileundo (여기의 작업이 끝날 때마다 한 일을 적는다 — job.steps)
+
 clipboard_set(files, cut, hold=True)
     복사(cut=False)·잘라내기(cut=True). 다른 앱과 주고받게 x-special/gnome-copied-files · text/uri-list ·
     application/x-kde-cutselection · 글자(경로, 터미널에 붙여넣기)를 한꺼번에 내놓는다 — GTK 의 선택 영역 API
@@ -647,6 +649,11 @@ def _error_notice(parent, title, heading, err):
 
 
 # ── 작업 ─────────────────────────────────────────────────────
+def _record(kind, steps, lossy=False):
+    from . import fileundo              # 서로 부른다 — 여기서 늦게
+    fileundo.record(kind, steps, lossy)
+
+
 class Cancelled(Exception):
     """작업 스레드 안에서 — 사용자가 취소했다"""
 
@@ -694,6 +701,9 @@ class Job:
         self.scanning = True
         self.item_weight = ITEM_WEIGHT        # 0 이면 진행률은 바이트만 (항목 수를 미리 모를 때 — tar 등)
         self.results = []
+        self.steps = []                       # 실제로 한 일 — 되돌리기용 (fileundo 의 M · N · T)
+        self.journal = True                   # 끝나면 되돌리기에 적나 (되돌리는 작업 자신은 fileundo 가 적는다)
+        self.lossy = False                    # 덮어쓴 것이 있다 (되돌려도 옛 파일은 없다)
         self.notes = []
         self.finished = False
         self.ok = False
@@ -746,6 +756,8 @@ class Job:
             _ProgressWindow.get().remove_job(self)
         if self.notes:
             notice(self.dialog_parent(), "알림", self.notes[0], "\n".join(self.notes[1:]))
+        if self.journal:                      # 취소했어도 한 데까지는. 일부를 영구 삭제로 돌린 휴지통 작업은 kind 가 바뀌어 있다
+            _record(self.kind if self.kind != "delete" else "trash", self.steps, self.lossy)
         if self.done_cb is not None:
             try:
                 self.done_cb(ok, list(self.results))
@@ -1318,6 +1330,15 @@ def _probe(job, f, name, attrs=SCAN_ATTRS):
                 return False
 
 
+def _lexists(f):
+    """있나 — 끊어진 링크도 있는 것으로"""
+    try:
+        _qinfo(f, "standard::type", None)
+        return True
+    except GLib.Error:
+        return False
+
+
 def _remove_quietly(f):
     try:
         f.delete(None)
@@ -1334,10 +1355,17 @@ class _Mover:
     def __init__(self, job, move, dest_fs_type=""):
         self.job = job
         self.move = move
+        self.restoring = False
         self.fat = dest_fs_type in ("msdos", "vfat", "fat", "fat32")
 
-    def transfer(self, src, info, dst_dir, name, top=False, try_rename=None, defer=False):
-        """src → dst_dir/name. (새 자리 또는 None, 원본까지 모두 옮겼나)"""
+    def _step(self, src, dst):
+        """한 일을 적는다 — 휴지통에서 꺼낸 것은 '옮겨짐'이 아니라 '생김' (되돌리면 다시 휴지통으로)"""
+        self.job.steps.append(("M", src, dst) if self.move and not (self.restoring or src.get_uri_scheme() == "trash")
+                              else ("N", dst))
+
+    def transfer(self, src, info, dst_dir, name, top=False, try_rename=None, defer=False, note=True):
+        """src → dst_dir/name. (새 자리 또는 None, 원본까지 모두 옮겼나). note: 한 일을 적나 — 새로 생긴 폴더 안의 것은
+        폴더 하나로 적으므로 False"""
         job = self.job
         job.checkpoint()
         is_dir = _is_dir(info)
@@ -1375,6 +1403,9 @@ class _Mover:
         if try_rename and not merge:
             r = self._rename(src, dst, overwrite, dname)
             if r == "done":
+                job.lossy = job.lossy or overwrite
+                if note:
+                    self._step(src, dst)
                 job.item_done(*(self._top_counts if top and hasattr(self, "_top_counts") else (1, 0)))
                 return dst, True
             if r == "skip":
@@ -1388,13 +1419,22 @@ class _Mover:
                 self._top_shallow = False
             try_rename = False
         if is_dir:
-            made, complete = self._dir(src, info, dst, dname, merge, defer, try_rename)
+            try:
+                made, complete = self._dir(src, info, dst, dname, merge, defer, try_rename, note and merge)
+            except Cancelled:
+                if note and not merge and _lexists(dst):
+                    self._step(src, dst)                 # 도중에 취소 — 옮기다 만 폴더도 되돌릴 수 있게
+                raise
+            if made and note and not merge:
+                self._step(src, dst)
             return (dst if made else None), complete
         if not self._file(src, info, dst, dname, overwrite):
             return None, False
-        if self.move and not defer:
-            return dst, self._delete_src(src, dname)     # 복사는 됐다 — 원본을 못 지워도 새 자리는 있다
-        return dst, True
+        gone = self._delete_src(src, dname) if self.move and not defer else True
+        job.lossy = job.lossy or overwrite
+        if note and (self.move or not overwrite):        # 덮어쓴 복사는 되돌릴 것이 없다 (옛 파일이 없다)
+            self._step(src, dst)
+        return dst, gone                                 # 복사는 됐다 — 원본을 못 지워도 새 자리는 있다
 
     def _skip(self, src, info, top):
         job = self.job
@@ -1452,7 +1492,7 @@ class _Mover:
                     job.item_done(1, size)
                     return False
 
-    def _dir(self, src, info, dst, name, merge, defer, try_rename):
+    def _dir(self, src, info, dst, name, merge, defer, try_rename, note):
         """(대상 폴더가 생겼나, 원본 안의 것을 모두 옮겼나)"""
         job = self.job
         created = False
@@ -1477,7 +1517,8 @@ class _Mover:
         complete = True
         for ci in kids:
             c = src.get_child(ci.get_name())
-            _d, ok = self.transfer(c, ci, dst, ci.get_name(), top=False, try_rename=try_rename, defer=defer)
+            _d, ok = self.transfer(c, ci, dst, ci.get_name(), top=False, try_rename=try_rename, defer=defer,
+                                   note=note)
             complete = complete and ok
         if created:
             # 폴더의 수정한 시각·권한은 안의 것을 다 넣은 뒤에 (먼저 하면 넣으면서 시각이 다시 바뀐다)
@@ -1488,6 +1529,8 @@ class _Mover:
         job.item_done(1, 0)
         if self.move and complete and not defer:
             complete = self._delete_src(src, name)
+            if complete and merge and note and not self.restoring:
+                job.steps.append(("D", src))             # 합쳐져 없어진 폴더 — 되돌리면 (비어 있었어도) 다시 있게
         return True, complete
 
     def _delete_src(self, src, name):
@@ -1783,6 +1826,27 @@ def delete_permanently(files, parent, done=None):
     _confirm_delete(files, parent, go, lambda: done and done(False, []))
 
 
+def _inode(f):
+    """(장치, 번호) — 휴지통으로 가도(같은 디스크 안의 이름 바꾸기) 그대로다. 되돌릴 때 이것으로 찾는다. 로컬이 아니면 None"""
+    try:
+        st = os.lstat(f.get_path())
+        return st.st_dev, st.st_ino
+    except (OSError, TypeError):
+        return None
+
+
+def trash_dirs_for(path):
+    """그 자리의 파일이 가는 휴지통 폴더들 — 홈의 것 · 그 디스크 뿌리의 .Trash/<uid> · .Trash-<uid>"""
+    top = os.path.dirname(path)
+    while not os.path.isdir(top):
+        top = os.path.dirname(top)               # 원래 폴더가 없어졌을 수도
+    dev = os.lstat(top).st_dev
+    while top != "/" and os.lstat(os.path.dirname(top)).st_dev == dev:
+        top = os.path.dirname(top)
+    uid = os.getuid()
+    return [_home_trash(), os.path.join(top, ".Trash", str(uid)), os.path.join(top, f".Trash-{uid}")]
+
+
 def _trash_job(job, files):
     items = _infos(job, files)
     job.total_items = len(items)
@@ -1796,7 +1860,10 @@ def _trash_job(job, files):
         job.cur_name = name
         while True:
             try:
+                key = _inode(f)
                 f.trash(job.cancellable)
+                if key is not None:
+                    job.steps.append(("T", f, key))
                 job.item_done(1, 0)
                 break
             except GLib.Error as e:
@@ -1918,6 +1985,7 @@ def _restore_job(job, files):
         job.total_items += 1
     job.scanning = False
     mover = _Mover(job, True)
+    mover.restoring = True
     for f, info, orig, infofile in plan:
         job.checkpoint()
         name = _info_name(f, info)
@@ -2045,9 +2113,17 @@ def empty_trash(parent, done=None):
 
 # ── 이름 바꾸기 · 새로 만들기 ────────────────────────────────
 def rename(gfile, new_name):
-    """(새 Gio.File, None) 또는 (None, 오류 글). 앞뒤 공백은 뗀다 (윈도우처럼)"""
+    """(새 Gio.File, None) 또는 (None, 오류 글). 앞뒤 공백은 뗀다 (윈도우처럼). 되돌리기에 적힌다"""
+    old = _gfile(gfile)
+    new, err = rename_quiet(old, (new_name or "").strip())
+    if new is not None and not new.equal(old):
+        _record("rename", [("M", old, new)])
+    return new, err
+
+
+def rename_quiet(gfile, name):
+    """rename 과 같다 — 되돌리기에 적지 않고, 이름을 그대로 쓴다"""
     gfile = _gfile(gfile)
-    name = (new_name or "").strip()
     err = validate_name(name)
     if err:
         return None, err
@@ -2113,6 +2189,7 @@ def _new_item(dir_gfile, parent, base, ext, make, what):
         f = dir_gfile.get_child(name)
         try:
             make(f)
+            _record("new", [("N", f)])
             return f
         except GLib.Error as e:
             if _is(e, _IOE.EXISTS):
