@@ -56,8 +56,24 @@ def places():
     return _places
 
 
+def _inset(frame, w, h, pw, ph):
+    """창이 스스로 그린 그림자 여백 (왼쪽, 위) — 접근성 좌표는 그림자부터 재고, 합성기가 주는 자리는 창 본체다.
+    탐색기(1270×898 ↔ 1100×728)에서 85·70 만큼 빗나가 두 번 누르기가 빈 곳에 떨어졌다 (2026-12-26).
+    그림자는 위아래가 달라 반으로 나누지 못한다 — 창 본체와 크기가 같은 자식의 자리를 쓴다"""
+    if w - pw <= 4 and h - ph <= 4:
+        return 0, 0
+    for i in range(min(frame.get_child_count(), 20)):
+        try:
+            e = frame.get_child_at_index(i).get_component_iface().get_extents(Atspi.CoordType.WINDOW)
+        except Exception:
+            continue
+        if abs(e.width - pw) <= 4 and e.x > 0 and e.y >= 0 and e.y <= h - ph:
+            return e.x, e.y
+    return 0, 0
+
+
 def origin(frame, pid):
-    """최상위 창(frame)의 화면 자리 (x, y) — 모르면 None"""
+    """최상위 창(frame)의 접근성 좌표 (0, 0) 이 놓인 화면 자리 (x, y) — 모르면 None"""
     try:
         e = frame.get_component_iface().get_extents(Atspi.CoordType.WINDOW)
         w, h = e.width, e.height
@@ -70,9 +86,12 @@ def origin(frame, pid):
             return p[1], p[2]
     for p in cands:                                    # 제목이 같은 것
         if name and p[5] == name:
-            return p[1], p[2]
+            dx, dy = _inset(frame, w, h, p[3], p[4])
+            return p[1] - dx, p[2] - dy
     if len(cands) == 1:
-        return cands[0][1], cands[0][2]
+        p = cands[0]
+        dx, dy = _inset(frame, w, h, p[3], p[4])
+        return p[1] - dx, p[2] - dy
     return None
 
 
