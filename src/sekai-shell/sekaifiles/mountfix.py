@@ -16,8 +16,8 @@ NTFS 볼륨의 "깨끗하게 닫히지 않음(dirty)" 표시 하나였다(ntfs3 
   - 고치고 열기 — 관리자 도우미 sekai-volfix (ntfsfix: dirty 표시를 지우고 기록 파일을 비운다 — chkdsk 만큼 꼼꼼하지는
     않아 안내에 적는다). 디스크가 오류를 내면 도우미가 바로 멈춘다. 기록을 못 읽는 계정이면 관리자 확인을 먼저 권한다
 """
+import importlib.util
 import os
-import re
 import subprocess
 import threading
 
@@ -93,41 +93,20 @@ def _kernel_reason(dev):
     return "none"
 
 
-def _disk_of(dev):
-    """/dev/sda1 → sda · /dev/nvme0n1p2 → nvme0n1 · /dev/mmcblk0p1 → mmcblk0. 이미 뽑혀 /sys 에 없어도 이름으로 안다"""
-    name = os.path.basename(os.path.realpath(dev))
-    m = re.fullmatch(r"((?:nvme\d+n|mmcblk)\d+)p\d+|((?:sd|vd|xvd|hd)[a-z]+)\d+", name)
-    return (m[1] or m[2]) if m else name
-
-
-def count_io_errors(lines, disk):
-    """커널 기록 줄들에서 이 디스크의 입출력 오류 수 — 마지막으로 꽂힌 뒤 것만 (sda 라는 이름은 다음 디스크가 물려받는다)"""
-    d = re.escape(disk)
-    attached = re.compile(rf"\[{d}\] Attached SCSI|\b{d}: mmc\d+:")      # USB·SATA 디스크 | SD 카드
-    # 뽑을 때 남는 "Synchronize Cache failed" 는 오류로 치지 않는다
-    bad = re.compile(rf"(?:I/O error|critical (?:target|medium|space allocation) error|Buffer I/O error)\b.*\bdev {d}(?:p?\d+)?\b")
-    n = 0
-    for line in lines:
-        if attached.search(line):
-            n = 0
-        elif bad.search(line):
-            n += 1
-    return n
+VOLIO = "/usr/libexec/sekai/volio.py"
 
 
 def io_errors(dev):
-    """이 디스크를 꽂은 뒤 커널이 남긴 입출력 오류 수 — 기록을 못 읽으면 None. 일반 계정은 커널 기록을 못 읽는데, 그때
-    journalctl 은 오류 없이 빈 답만 준다. 모르는 것을 '오류 없음'으로 치면 고장 난 디스크에 고치기를 권하게 된다"""
-    disk = _disk_of(dev)
-    if disk.startswith("sr"):
-        return 0                                    # 광디스크 — 빈 디스크·음악 CD 도 읽기 오류를 남긴다
+    """이 디스크를 꽂은 뒤 커널이 남긴 입출력 오류 수 — 모르면 None. 일반 계정은 커널 기록을 못 읽는데, 그때 journalctl 은
+    오류 없이 빈 답만 준다. 모르는 것을 '오류 없음'으로 치면 고장 난 디스크에 고치기를 권하게 된다.
+    세는 코드는 관리자 도우미(sekai-volcheck·sekai-volfix)와 한 벌 — 도우미가 안 깔려 있으면 고치기도 못 하니 '모름'이면 된다"""
     try:
-        r = subprocess.run(["journalctl", "-k", "-b", "-q", "--no-pager", "-o", "cat"],
-                           capture_output=True, text=True, errors="replace", timeout=6)
-    except (OSError, subprocess.TimeoutExpired):
+        spec = importlib.util.spec_from_file_location("sekai_volio", VOLIO)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except (OSError, ImportError):
         return None
-    lines = r.stdout.splitlines()
-    return count_io_errors(lines, disk) if r.returncode == 0 and lines else None      # 커널 기록이 비는 일은 없다
+    return mod.io_errors(dev)
 
 
 def diagnose(dev):

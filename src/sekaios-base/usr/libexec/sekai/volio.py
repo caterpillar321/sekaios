@@ -1,5 +1,5 @@
-"""커널 기록에서 디스크의 입출력 오류 세기 — sekai-volcheck · sekai-volfix 가 함께 쓴다 (관리자 권한).
-탐색기 쪽(sekaifiles/mountfix.py)에도 같은 규칙이 있다 — 고치면 둘 다."""
+"""커널 기록에서 디스크의 입출력 오류 세기 — sekai-volcheck · sekai-volfix(관리자 권한)와
+파일 탐색기(sekaifiles/mountfix.py, 사용자 권한)가 함께 쓴다."""
 import os
 import re
 import subprocess
