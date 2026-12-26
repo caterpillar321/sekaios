@@ -141,7 +141,9 @@ class _Base:
         self.scroll.add(v)
         self.scroll.get_vadjustment().connect("value-changed", lambda *_: self.host.scrolled())
         v.connect("size-allocate", lambda *_: self.host.scrolled())
-        self._pressed = None                   # (자리, 누를 때 고른 것) — 여러 개를 끌 수 있게
+        # (자리, 누를 때 고른 것, Ctrl 로 눌렀나) — 여러 개를, Ctrl 을 누른 채로도 끌 수 있게. 윈도우처럼 고른 것을 풀지는
+        #   손을 뗄 때 정한다 — 누를 때 풀면 Ctrl+끌기(복사)가 빈손으로 시작했다 (2026-12-26)
+        self._pressed = None
         self._dragging = False
         self._drag_payload = []
         # 마우스를 올리면 이름 · 종류 · 크기 · 수정한 날짜 (윈도우 탐색기처럼, 2026-12-16)
@@ -179,8 +181,8 @@ class _Base:
     def _drag_begin(self, w, ctx):
         self._dragging = True
         if self._pressed is not None:
-            pos, before = self._pressed
-            if pos in before and len(before) > 1 and set(self.selected_positions()) != set(before):
+            pos, before, _ctrl = self._pressed
+            if pos in before and set(self.selected_positions()) != set(before):
                 self.select_positions(before, scroll=False)   # 누를 때 풀린 고름을 되살려 모두 끈다
         self._drag_payload = self.host.drag_uris()
         self.host.drag_started(self._drag_payload)
@@ -236,9 +238,16 @@ class _Base:
                     self.unselect_all()
                 return False
             sel = self.selected_positions()
-            if not ev.state & MODS and pos in sel and len(sel) > 1:
-                self._pressed = (pos, sel)
+            if self._keep_until_release(ev, pos, sel):
                 return self._hold_selection()
+        return False
+
+    def _keep_until_release(self, ev, pos, sel):
+        """이미 고른 것을 (그냥 또는 Ctrl 로) 눌렀으면 놓을 때까지 고름을 바꾸지 않는다"""
+        ctrl = ev.state & MODS == Gdk.ModifierType.CONTROL_MASK
+        if pos in sel and (ctrl or (not ev.state & MODS and len(sel) > 1)):
+            self._pressed = (pos, sel, bool(ctrl))
+            return True
         return False
 
     def _release(self, w, ev):
@@ -247,9 +256,13 @@ class _Base:
         self._release_selection()
         p, self._pressed = self._pressed, None
         if p is not None and not self._dragging:
-            pos, _before = p
-            # 누른 채 끌지 않았으면 윈도우처럼 누른 것 하나만 남긴다
-            self.select_positions([pos], cursor=pos, scroll=False)
+            pos, before, ctrl = p
+            # 누른 채 끌지 않았으면 윈도우처럼 — Ctrl 이면 누른 것만 풀고, 아니면 누른 것 하나만 남긴다
+            left = [x for x in before if x != pos] if ctrl else [pos]
+            if left:
+                self.select_positions(left, cursor=left[0] if ctrl else pos, scroll=False)
+            else:
+                self.unselect_all()
         return False
 
     # 이름 바꾸기 칸 — 두 보기가 함께
@@ -327,12 +340,15 @@ class IconsView(_Base):
         v.connect("selection-changed", lambda *_: self.host.view_selection_changed())
         v.connect("style-updated", self._restyle)
         v.connect_after("draw", self._draw_full_name)
-        v.connect("selection-changed", lambda *_: self._full_name_changed())
+        v.connect("selection-changed", lambda *_: (self._full_name_changed(), self._name_items(True)))
+        self._naming = 0
         self._full_shown = False
         self._line_h = 0
         self.mode = None
         self._rename = None
         self._setup_common()
+        self.scroll.get_vadjustment().connect("value-changed", lambda *_: self._name_items())
+        v.connect("size-allocate", lambda *_: self._name_items())
         self.set_mode("large")
 
     def set_mode(self, mode):
@@ -360,6 +376,33 @@ class IconsView(_Base):
 
     def _tip_area(self, pos, tip):
         self.view.set_tooltip_item(tip, Gtk.TreePath.new_from_indices([pos]))
+
+    def _name_items(self, selected=False):
+        """보이는 항목에 화면 읽기(내레이터)가 읽을 이름을 붙인다 — GTK 의 IconView 는 항목 이름을 비워 둔다(글로만 준다).
+        Orca 는 그림의 이름만 읽어, 아이콘 보기의 파일이 모두 "아이콘"이었다 (2026-12-26).
+        방향키로 옮기면(하나를 고르면) 그것은 바로, 나머지는 멈춘 뒤 한 번에 — 만 개를 고를 때 느려지지 않게"""
+        if not self._naming:
+            self._naming = GLib.timeout_add(200, self._name_visible)
+        if selected:
+            sel = self.view.get_selected_items()
+            if len(sel) == 1:
+                self._name_one(sel[0].get_indices()[0])
+
+    def _name_visible(self):
+        self._naming = 0
+        vis = self.view.get_visible_range() if self.view.get_mapped() else None
+        if vis:
+            for pos in range(vis[0].get_indices()[0], vis[1].get_indices()[0] + 1):
+                self._name_one(pos)
+        return False
+
+    def _name_one(self, pos):
+        model = self.view.get_model()
+        if model is None or pos >= len(model):
+            return
+        child, name = self.view.get_accessible().ref_accessible_child(pos), model[pos][C_NAME]
+        if child is not None and child.get_name() != name:
+            child.set_name(name)
 
     # 고른 항목 하나는 이름을 끝까지 — 윈도우처럼 아래 항목 위로 겹쳐 펼친다. 글 칸은 두 줄로 못 박아 두었으므로
     #   (만 개 폴더에서 배치가 1초 멈추던 것) 칸을 늘리지 않고 그 위에 따로 그린다 (2026-12-16)
@@ -477,8 +520,7 @@ class IconsView(_Base):
                     self.unselect_all()         # 많이 골랐을 때 빨리 (나머지는 IconView 가 — 끌어서 고르기)
                 return False
             sel = self.selected_positions()
-            if not ev.state & MODS and pos in sel and len(sel) > 1:
-                self._pressed = (pos, sel)
+            self._keep_until_release(ev, pos, sel)
         return False
 
     def selected_positions(self):

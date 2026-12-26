@@ -1834,7 +1834,8 @@ class ExplorerWindow(ToastMixin, Gtk.ApplicationWindow):
             return
         fileops.clipboard_set(files, cut)
         self.app.clipboard_changed()            # 다른 창도 붙여넣기 단추 · 흐린 항목을 다시 본다
-        self.toast(f"{len(files):,}개 항목을 {'잘라냈습니다' if cut else '복사했습니다'}", 2)
+        # "복사했습니다"만으로는 붙여넣기까지 끝난 것으로 읽힌다 — 가득 찬 디스크에 붙여넣다 실패한 창 옆에 떠 있었다
+        self.toast(f"{len(files):,}개 항목을 {'잘라냈습니다 — 붙여넣으면 옮겨집니다' if cut else '클립보드에 복사했습니다'}", 2)
 
     def _check_clipboard(self):
         """붙여넣을 파일이 있는지 (클립보드 형식만 비동기로 본다) · 잘라낸 항목은 흐리게"""
@@ -1872,6 +1873,7 @@ class ExplorerWindow(ToastMixin, Gtk.ApplicationWindow):
         dest = into or self._dest_dir()
         if dest is None:
             return
+        self.toast_label.hide()
 
         def got(files, cut):
             if not files:

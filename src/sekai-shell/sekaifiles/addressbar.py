@@ -166,7 +166,7 @@ class AddressBar(Gtk.Stack):
     def _dropdown(self, btn, uri):
         menu = Gtk.Menu()
         menu.get_style_context().add_class("fx-menu")
-        menu.attach_to_widget(btn, None)
+        menu.attach_to_widget(btn.get_toplevel(), None)      # 단추에 붙이면 화면 읽기가 이 메뉴를 못 찾는다
 
         def fill(items):
             for c in menu.get_children():
@@ -193,16 +193,33 @@ class AddressBar(Gtk.Stack):
             fill(self.host.top_menu_items() if uri is None else self.host.drives_menu_items())
             popup_below(menu, btn)
             return
-        loading = Gtk.MenuItem(label="읽는 중…")
-        loading.set_sensitive(False)
-        menu.append(loading)
-        menu.show_all()
-        popup_below(menu, btn)
+        # 목록을 다 읽고 나서 한 번만 띄운다 — 떠 있는 메뉴는 크기가 늘지 않아, "읽는 중…" 한 줄로 먼저 띄우면 채운 뒤에도 그
+        #   높이에 갇혀 화살표만 보였다 (2026-12-26). 처음 누른 사건(event)을 넘겨야 합성기가 늦게 뜬 메뉴를 받아 준다.
+        #   느린 곳(네트워크)이면 그동안 마우스 모양이 바쁨 — 그사이 다른 곳으로 갔거나 다시 눌렀으면 띄우지 않는다
         show_hidden = self.host.show_hidden
+        event = Gtk.get_current_event()
+        self._drop_gen = gen = getattr(self, "_drop_gen", 0) + 1
+        win, done, shown = btn.get_window(), [], []
+
+        def busy():
+            if not done and win is not None:
+                win.set_cursor(Gdk.Cursor.new_from_name(btn.get_display(), "progress"))
+                shown.append(True)
+            return False
+        GLib.timeout_add(200, busy)
+
+        def arrive(items):
+            done.append(True)
+            if shown:
+                win.set_cursor(None)
+            if gen == self._drop_gen and btn.get_mapped():
+                fill(items)
+                popup_below(menu, btn, event)
+            return False
 
         def work():
             items = [(n, u, ["folder"]) for n, u in _list_subdirs(uri, show_hidden)]
-            GLib.idle_add(lambda: (fill(items), False)[1])
+            GLib.idle_add(arrive, items)
         threading.Thread(target=work, daemon=True, name="sekai-files-crumb").start()
 
     # ── 고쳐 쓰기 ──
