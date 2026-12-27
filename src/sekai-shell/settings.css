@@ -277,6 +277,9 @@ scrollbar slider {
     min-height: 24px;
 }
 scrollbar slider:hover { background: alpha(@fg, 0.38); min-width: 6px; }
+/* 가로 막대는 길이와 두께가 뒤바뀐다 — 따로 적지 않으면 위의 min-height 24px 가 두께가 되어 마지막 줄을 덮었다 */
+scrollbar.horizontal slider { min-width: 24px; min-height: 4px; }
+scrollbar.horizontal slider:hover { min-width: 24px; min-height: 6px; }
 
 tooltip { background: @card; color: @fg; border: 1px solid @line; border-radius: 4px; }
 

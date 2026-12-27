@@ -16,10 +16,13 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 
-from .common import (Entry, favorites, fmt_date, fmt_size_short, icons, image, list_drives,  # noqa: E402
+from . import tips  # noqa: E402
+from .common import (Entry, favorites, fmt_date, fmt_size, fmt_size_short, icons, image, list_drives,  # noqa: E402
                      uri_of_path)
 
 RECENT_MAX = 20
+FS_NAMES = {"ext3/ext4": "ext4", "ntfs3": "NTFS", "ntfs": "NTFS", "exfat": "exFAT", "msdos": "FAT32",
+            "vfat": "FAT32", "fuse": "FUSE"}
 
 
 def _section(text):
@@ -39,6 +42,7 @@ def _flowbox():
     fb.set_row_spacing(4)
     fb.set_valign(Gtk.Align.START)
     fb.get_style_context().add_class("fx-tiles")
+    tips.hover_tiles(fb)
     return fb
 
 
@@ -102,8 +106,10 @@ class HomePage(_Page):
         v.get_selection().connect("changed", self._sel_changed)
         v.connect("row-activated", lambda *_: self.host.open_entries(self.selected_entries()))
         v.connect("button-press-event", self._recent_press)
+        v.set_has_tooltip(True)
+        v.connect("query-tooltip", self._recent_tip)
         for title, col, width, pix in (("이름", 2, 320, True), ("사용한 날짜", 3, 170, False),
-                                       ("파일 위치", 4, 320, False)):
+                                       ("파일 위치", 4, 290, False)):
             c = Gtk.TreeViewColumn()
             c.set_title(title)
             if pix:
@@ -127,6 +133,7 @@ class HomePage(_Page):
         rs = self.recent_sw = Gtk.ScrolledWindow()
         rs.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
         rs.set_propagate_natural_height(True)
+        rs.set_overlay_scrolling(False)         # 겹쳐 뜨는 막대는 마지막 줄을 덮는다 — 좁을 때만 표 아래에 자리를 잡고
         rs.add(v)
         rs.set_no_show_all(True)
         v.show()
@@ -168,6 +175,7 @@ class HomePage(_Page):
             v.pack_start(s, False, False, 0)
             h.pack_start(v, True, True, 0)
             child.add(h)
+            tips.on_tile(child, lambda c=child: tips.folder_text(c.label, c.path, c))
             child.set_size_request(230, -1)
             self.fav.add(child)
         self.fav.show_all()
@@ -225,6 +233,16 @@ class HomePage(_Page):
 
     def _fav_activated(self, _fb, child):
         self.host.navigate(child.uri)
+
+    def _recent_tip(self, v, x, y, keyboard, tip):
+        if keyboard:
+            return False
+        hit = v.get_path_at_pos(*v.convert_widget_to_bin_window_coords(x, y))
+        if hit is None or y < v.convert_bin_window_to_widget_coords(0, 0)[1]:
+            return False                        # 빈 곳 · 머리글
+        tips.show(tip, tips.file_text(self.store[hit[0]][0], where=True))
+        v.set_tooltip_row(tip, hit[0])
+        return True
 
     def _recent_press(self, v, ev):
         if ev.type == Gdk.EventType.BUTTON_PRESS and ev.button in (8, 9):
@@ -331,6 +349,9 @@ class ComputerPage(_Page):
             child.add(h)
             child.set_size_request(290, -1)
             child.bar, child.sub = bar, sub
+            child.facts = []                    # 용량을 알면 채운다 (아래 done)
+            tips.on_tile(child, lambda c=child: "\n".join([c.drive.name] + c.facts) if c.facts else
+                         "" if c.drive.root_uri else f"{c.drive.name}\n연결되지 않음")
             self.fb.add(child)
             if d.key in keep:
                 self.fb.select_child(child)
@@ -343,18 +364,18 @@ class ComputerPage(_Page):
             for child, uri in todo:
                 try:
                     info = Gio.File.new_for_uri(uri).query_filesystem_info(
-                        "filesystem::size,filesystem::free,filesystem::used", None)
+                        "filesystem::size,filesystem::free,filesystem::used,filesystem::type", None)
                     size = info.get_attribute_uint64("filesystem::size")
                     free = info.get_attribute_uint64("filesystem::free")
-                    res.append((child, size, free))
+                    res.append((child, size, free, info.get_attribute_string("filesystem::type") or ""))
                 except GLib.Error:
-                    res.append((child, 0, 0))
+                    res.append((child, 0, 0, ""))
             GLib.idle_add(done, res)
 
         def done(res):
             if gen != self._gen:
                 return False
-            for child, size, free in res:
+            for child, size, free, fs in res:
                 if size <= 0:
                     continue
                 used = max(0.0, min(1.0, (size - free) / size))
@@ -363,6 +384,12 @@ class ComputerPage(_Page):
                 (ctx.add_class if used > 0.9 else ctx.remove_class)("full")
                 child.bar.show()
                 child.sub.set_text(f"{fmt_size_short(size)} 중 {fmt_size_short(free)} 사용 가능")
+                child.facts = [f"사용 가능한 공간: {fmt_size(free)}", f"전체 크기: {fmt_size(size)}"]
+                if fs:
+                    child.facts.append(f"파일 시스템: {FS_NAMES.get(fs, fs)}")
+                where = child.drive.root_uri and Gio.File.new_for_uri(child.drive.root_uri).get_path()
+                if where:
+                    child.facts.append(f"위치: {where}")
             return False
         threading.Thread(target=work, daemon=True, name="sekai-files-df").start()
 

@@ -17,14 +17,27 @@ Q = shlex.quote
 # ── 도구 ─────────────────────────────────────────────────────
 def start(t, setup="", at=D, details=True):
     """깨끗한 시험 폴더를 만들고 연다"""
-    t.sh(f"pkill -f '[/]usr/bin/sekai-files'; chmod -R u+rwX {D} 2>/dev/null; rm -rf {D}; mkdir -p {D}; cd {D}; {setup}")
+    t.sh("pkill -f '[/]usr/bin/sekai-files'; true")
+    t.wait(lambda: not t.sh("pgrep -f '[/]usr/bin/sekai-files'").ok, 5)     # 끝나면서 크기를 적는다 — 다 끝난 뒤에 지운다
+    t.sh("rm -f ~/.local/state/sekai/files.json")   # 기억한 창 크기·보기·정렬 — 앞 시험의 것이 남지 않게
+    t.sh(f"chmod -R u+rwX {D} 2>/dev/null; rm -rf {D}; mkdir -p {D}; cd {D}; {setup}")
     t.after(lambda: (t.sh("pkill -f '[/]usr/bin/sekai-files'; true"), t.sh(f"chmod -R u+rwX {D}; rm -rf {D}; true")))
     w = t.launch(f"sekai-files {at}", F)
     t.expect(w, "탐색기 창")
     time.sleep(1.5)
+    w = size(t, w)
     if details:
         t.key("ctrl-shift-6")
         time.sleep(0.6)
+    return w
+
+
+def size(t, w, ww=1100, hh=728):
+    """창을 늘 같은 크기로 — 셸(sekaishell.windows)이 앱마다 마지막 크기를 따로 기억해, 좁혀 본 뒤에는 '크기' 칸이 밖으로 밀렸다"""
+    if w["size"] != [ww, hh]:
+        t.sh(f"$(command -v sekai-hyprctl || echo hyprctl) dispatch resizewindowpixel exact {ww} {hh},address:{w['address']} >/dev/null")
+        time.sleep(0.8)
+        w = t.window(F)
     return w
 
 
@@ -51,6 +64,7 @@ def pick(t, name, mod=None, n=1, btn="left"):
     x = c["x"] + 45
     if mod:
         t.q.keydown(mod)
+        time.sleep(0.25)            # 가상 USB 키보드는 마우스보다 0.1초쯤 늦게 닿는다 (H100) — 사람도 누르고 나서 클릭한다
     t.click(x, c["cy"], n=n, btn=btn)
     if mod:
         t.q.keyup(mod)
@@ -313,7 +327,7 @@ def _drop(t, x, y, ctrl=False):
     b = t.ui.find(app=F, role="table cell", name="zbox")
     if ctrl:
         t.q.keydown("ctrl")
-        time.sleep(0.2)
+        time.sleep(0.25)
     t.drag(x, y, b["x"] + 45, b["cy"], steps=25, hold=0.4)
     if ctrl:
         t.q.keyup("ctrl")
@@ -824,3 +838,123 @@ def pages(t):
     un = t.ui.unnamed(F) or []
     if un:
         t.finding(f"이름 없는 단추 {len(un)}개: {str(un)[:200]}")
+
+
+def _tip(t, x, y, rx, timeout=5):
+    """마우스를 올려 두면 뜨는 풍선의 글 — rx 가 든 것이 뜰 때까지. 풍선 창은 접근성 정보에 없어 탐색기의 개발용
+    기록(SEKAI_DEBUG)을 읽는다 — 그래서 _debug 로 띄운 뒤에만"""
+    t.sh(f": > {LOG}")
+    for d in (30, 15, 5, 0):
+        t.q.move(x - d, y)
+        time.sleep(0.05)
+
+    def last():
+        ls_ = [ln.split("풍선 ", 1)[1] for ln in t.sh(f"cat {LOG}").out.splitlines() if "풍선 " in ln]
+        return ls_[-1] if ls_ and rx in ls_[-1] else None
+    return t.wait(last, timeout)
+
+
+LOG = "/tmp/mm-files.log"
+
+
+def _debug(t, setup="", at=D):
+    """start 와 같다 — 풍선 글을 적게 띄운다"""
+    start(t, setup, details=False)
+    t.sh("pkill -f '[/]usr/bin/sekai-files'; true")
+    t.gone(F, 5)
+    t.sh(f"(SEKAI_DEBUG=1 setsid sekai-files {at} > {LOG} 2>&1 < /dev/null &)")
+    t.expect(t.window(F, 15), "탐색기 창 (기록 켬)")
+    time.sleep(1.5)
+    t.key("ctrl-shift-6")
+    time.sleep(0.8)
+
+
+def _lit(t, n, before):
+    """그 칸의 바탕이 마우스를 올리기 전과 달라졌나 (칸 왼쪽 위 안쪽 한 점)"""
+    from PIL import Image
+    x, y = int(n["x"]) + 6, int(n["y"]) + 12
+    import os
+    a, b = (Image.open(os.path.join(t.outdir, "shots", f)).convert("RGB").getpixel((x, y)) for f in (before, t.shot("올림")))
+    return a, b
+
+
+@test("탐색기: 홈·내 PC·왼쪽 창 — 마우스를 올리면 밝아지고, 올려 두면 정보가 뜬다", suite="files")
+def home_hover(t):
+    # 최근 항목 하나 · 안에 든 것을 아는 폴더 하나
+    m = t.sh("xdg-user-dir MUSIC").out.strip()
+    t.expect(m and m != f"/home/{USER}", f"음악 폴더 ({m})")
+    t.sh(f"mkdir -p {m}/mm-가 {m}/mm-나; echo 1 > {m}/mm-노래.txt")
+    t.after(lambda: t.sh(f"rm -rf {m}/mm-*"))
+    _debug(t, "head -c 2345 /dev/zero > recent-one.txt")
+    t.sh(f"""python3 - <<'P'
+import gi; gi.require_version('Gtk','3.0')
+from gi.repository import Gtk, GLib
+Gtk.RecentManager.get_default().add_item('file://{D}/recent-one.txt')
+GLib.timeout_add(700, Gtk.main_quit); Gtk.main()
+P""")
+    h = t.ui.wait(app=F, role="list item", name="홈", timeout=5)
+    t.click(h["cx"], h["cy"])
+    until(t, lambda: "홈" in title(t), "홈")
+    time.sleep(1)
+    ns = [x for x in t.ui.find(app=F, role="label", name="음악", all=True) or [] if x.get("cx") is not None]
+    n = max(ns, key=lambda x: x["x"])
+    before = t.shot("전")
+    s = _tip(t, n["x"] + 20, n["cy"], "폴더 2개")
+    t.shot("즐겨찾기")
+    t.expect(s and "mm-가" in s and "파일 1개: mm-노래.txt" in s and f"위치: {m}" in s, f"즐겨찾기 폴더의 풍선 ({s!r})")
+    a, b = _lit(t, dict(n, x=n["x"] - 60), before)
+    t.expect(a != b, f"즐겨찾기 칸이 밝아진다 ({a} → {b})")
+    r = t.ui.wait(app=F, role="table cell", name="recent-one.txt", timeout=6)
+    t.expect(r, "최근 항목에 있다")
+    s = _tip(t, r["x"] + 60, r["cy"], "2.3 KB")
+    t.shot("최근")
+    t.expect(s and "항목 종류: 텍스트 문서" in s and f"위치: {D}" in s, f"최근 항목의 풍선 ({s!r})")
+    ns = [x for x in t.ui.find(app=F, role="list item", name="음악", all=True) or [] if x.get("cx") is not None]
+    s = _tip(t, min(x["cx"] for x in ns), ns[0]["cy"], "폴더 2개")
+    t.expect(s, f"왼쪽 창 폴더의 풍선 ({s!r})")
+    p = t.ui.wait(app=F, role="list item", name="내 PC", timeout=5)
+    t.click(p["cx"], p["cy"])
+    until(t, lambda: "내 PC" in title(t), "내 PC")
+    time.sleep(1.2)
+    d = max((x for x in t.ui.find(app=F, role="label", name_re="로컬 디스크", all=True) or [] if x.get("cx") is not None),
+            key=lambda x: x["x"])
+    s = _tip(t, d["x"] + 40, d["cy"], "전체 크기")
+    t.shot("드라이브")
+    t.expect(s and "사용 가능한 공간" in s and "파일 시스템" in s, f"드라이브의 풍선 ({s!r})")
+
+
+@test("탐색기: 창 단추 — 마우스를 올린 칸이 창 맨 위와 오른쪽 끝까지 찬다", suite="files")
+def captions(t):
+    import os
+    from PIL import Image
+    w = start(t, details=False)
+    x0, y0, ww = w["at"][0], w["at"][1], w["size"][0]
+    b = t.ui.find(app=F, role="button", name="닫기")
+    t.q.move(b["cx"] - 60, b["cy"])
+    time.sleep(0.2)
+    t.q.move(b["cx"], b["cy"])
+    time.sleep(0.6)
+    im = Image.open(os.path.join(t.outdir, "shots", t.shot("닫기"))).convert("RGB")
+
+    def red(x, y):
+        r, g, bl = im.getpixel((x, y))
+        return r > 150 and g < 90 and bl < 90
+    top = [red(b["cx"], y0 + d) for d in (1, 2, 4)]
+    t.expect(top[1] and top[2], f"맨 위까지 빨갛다 ({[im.getpixel((b['cx'], y0 + d)) for d in (0, 1, 2, 4)]})")
+    t.expect(red(x0 + ww - 3, b["cy"]), "오른쪽 끝까지")
+    t.expect(not red(x0 + ww - 1, y0 - 1) and not red(x0 + ww, y0), "둥근 모서리 밖으로 나오지 않는다")
+    t.click(x0 + ww - 12, y0 + 3)
+    t.expect(t.gone(F, 5), "오른쪽 위 구석을 눌러도 닫힌다")
+
+
+@test("탐색기: 폴더 화면의 폴더 풍선 — 안에 든 것 · 빈 폴더 · 권한 없는 폴더", suite="files")
+def folder_tips(t):
+    _debug(t, "mkdir -p full/sub1 empty locked; for i in 1 2 3 4 5; do echo > full/f$i.txt; done; chmod 000 locked")
+    for name, rx in (("full", "폴더 1개: sub1"), ("empty", "비어 있음"), ("locked", "권한이 없습니다")):
+        c = t.ui.find(app=F, role="table cell", name=name)
+        s = _tip(t, c["x"] + 45, c["cy"], rx)
+        t.expect(s and s.startswith(name), f"{name} ({s!r})")
+        if name == "full":
+            t.shot("폴더")
+            t.expect("파일 5개: f1.txt, f2.txt, f3.txt …" in s, "이름은 세 개까지")
+    t.sh(f"chmod 755 {D}/locked")

@@ -17,7 +17,8 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from .common import (COMPUTER, HOME, SPECIAL_ICONS, TRASH, favorites, home_dir, icons, image,  # noqa: E402
-                     list_drives, norm_uri, uri_of_path)
+                     list_drives, local_path, norm_uri, uri_of_path)
+from . import tips  # noqa: E402
 from .views import DropTarget  # noqa: E402
 
 
@@ -56,7 +57,12 @@ class NavRow(Gtk.ListBoxRow):
             b.connect("clicked", lambda *_: eject_cb(drive))
             box.pack_end(b, False, False, 0)
         self.add(box)
-        self.set_tooltip_text(label)
+        path = local_path(uri) if uri else None
+        if path and drive is None:
+            tips.on_tile(self, lambda: tips.folder_text(label, path, self))
+            self.get_accessible().set_name(label)     # 화면 읽기의 이름 — set_tooltip_text 는 이것까지 겸했다
+        else:
+            self.set_tooltip_text(label)
 
 
 class NavPane(Gtk.Box):
@@ -125,7 +131,6 @@ class NavPane(Gtk.Box):
         # 진짜 홈 폴더(~) — 위의 "홈"은 모음 화면이라 리눅스의 홈 디렉터리로 바로 가는 길이 없었다 (2026-11-18)
         home = home_dir()
         row = NavRow("loc", os.path.basename(home) or home, ["user-home", "folder-home", "folder"], uri=uri_of_path(home))
-        row.set_tooltip_text(home)
         L.add(row)
         for p, label, icons_ in favorites():
             L.add(NavRow("loc", label, icons_, uri=uri_of_path(p)))

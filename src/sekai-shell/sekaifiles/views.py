@@ -21,6 +21,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
+from . import tips  # noqa: E402
 from .common import NameFitter  # noqa: E402
 from .folder import (C_DATE, C_EXTRA, C_EXTRA2, C_NAME, C_PIX_L, C_PIX_M, C_PIX_S, C_SENS,  # noqa: E402
                      C_SHORT, C_SIZE, C_TYPE, PX_L, PX_M)
@@ -62,6 +63,7 @@ class DropTarget:
         self.resolve = resolve
         self.unhighlight = unhighlight
         self._dest = None
+        self._mods = 0                          # 끄는 동안 마지막으로 본 Ctrl·Shift
         widget.drag_dest_set(0, URI_TARGETS, DND_ACTIONS)
         widget.connect("drag-motion", self._motion)
         widget.connect("drag-leave", self._leave)
@@ -70,7 +72,8 @@ class DropTarget:
 
     def _motion(self, w, ctx, x, y, t):
         dest, hl = self.resolve(x, y)
-        act = self.host.drop_action(ctx, dest) if dest else 0
+        self._mods = self.host.pointer_mods()
+        act = self.host.drop_action(ctx, dest, self._mods) if dest else 0
         if act:
             if hl:
                 hl()
@@ -91,7 +94,10 @@ class DropTarget:
         if not dest or target is None:
             Gtk.drag_finish(ctx, False, False, t)
             return True
-        self._dest = (dest, self.host.drop_action(ctx, dest), self.host.pointer_mods())
+        # 놓을 때의 Ctrl 만 보면, 마우스와 Ctrl 을 거의 함께 뗐을 때 여기 오기 전에 이미 떨어져 복사가 이동이 됐다
+        #   (바쁜 PC — 2026-12-27). 끄는 동안의 것도 함께 본다 — 애매하면 원본이 남는 복사 쪽으로
+        mods = self._mods | self.host.pointer_mods()
+        self._dest = (dest, self.host.drop_action(ctx, dest, mods), mods)
         w.drag_get_data(ctx, target, t)
         return True
 
@@ -167,7 +173,10 @@ class _Base:
             lines.append(f"위치: {row[C_EXTRA]}")
         elif row[C_EXTRA] and self.host_kind() == "trash":
             lines.append(f"원래 위치: {row[C_EXTRA]}")
-        tip.set_text("\n".join(lines))
+        e = self.host.model.entry_at(pos) if getattr(self.host, "model", None) is not None else None
+        if e is not None and e.is_dir and e.path:                       # 폴더면 안에 든 것도 (날짜는 위에서 보였다)
+            lines += [x for x in tips.folder_lines(e.path, self.view) if not x.startswith("수정한 날짜")]
+        tips.show(tip, "\n".join(lines))
         self._tip_area(pos, tip)
         return True
 

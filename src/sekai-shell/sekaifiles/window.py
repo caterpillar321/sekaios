@@ -2373,7 +2373,7 @@ class ExplorerWindow(ToastMixin, Gtk.ApplicationWindow):
         except Exception:
             return 0
 
-    def drop_action(self, ctx, dest):
+    def drop_action(self, ctx, dest, mods):
         if not dest or is_special(dest):
             return 0
         acts = ctx.get_actions()
@@ -2388,7 +2388,6 @@ class ExplorerWindow(ToastMixin, Gtk.ApplicationWindow):
                 f = Gio.File.new_for_uri(u)
                 if dest_f.equal(f) or dest_f.has_prefix(f):
                     return 0                    # 자기 자신이나 그 안으로
-        mods = self.pointer_mods()
         if mods & CTRL:
             want = Gdk.DragAction.COPY
         elif mods & SHIFT:

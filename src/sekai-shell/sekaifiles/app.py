@@ -72,7 +72,8 @@ headerbar.fx-titlebar {
 headerbar.fx-titlebar .fx-tabbar { background: transparent; padding: 6px 0 0 0; }
 button.fx-cap {
     background: transparent; background-image: none; border: none; border-radius: 0; box-shadow: none;
-    min-width: 46px; min-height: 36px; padding: 0; color: @fg;
+    min-width: 46px; min-height: 40px; padding: 0; color: @fg;
+    margin: 0;      /* 테마가 제목 표시줄의 단추마다 위아래 6px 를 띄운다 — 윈도우처럼 창 맨 위·오른쪽 끝까지 차게 (2026-12-27 사용자) */
 }
 button.fx-cap:hover { background: alpha(@fg, 0.10); }
 button.fx-cap:active { background: alpha(@fg, 0.16); }
