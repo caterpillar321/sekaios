@@ -12,8 +12,9 @@
 #   터미널의 apt 로 올린 경우). --dry-run 이면 지울 목록만 찍는다.
 #   --free-boot: 꾸러미는 두고 지울 커널의 부팅 이미지(/boot/initrd.img-<판>)만 지운다 — sekaios-base 설치 스크립트가
 #   /boot 가 모자랄 때 부른다. 옛 판에서 올리는 첫 업데이트는 옛 sekai-update 가 돌려 위의 "업데이트 전 정리"가 없고,
-#   새 커널과 함께 들어오면 /boot 가 넘쳤다 (벤치 12-19). 새 커널의 부팅 이미지는 dpkg 끝의 initramfs 트리거가 만드니
-#   그 전에 자리를 낸다. dpkg 가 도는 중이라 apt·dpkg 는 부르지 않는다 (꾸러미는 부팅 10분 뒤 타이머가 지운다)
+#   새 커널과 함께 들어오면 /boot 가 넘쳤다 (벤치 12-19). 새 커널의 부팅 이미지는 커널 꾸러미의 설정 단계가 그
+#   자리에서 만든다(트리거로 미루지 않는다) — 그래서 sekaios-base 의 preinst(풀기 전)가 부른다. 설정 단계(postinst)는
+#   커널보다 늦을 수 있다 (subone 12-27: apt 순서에서 커널 102번째 · sekaios-base 138번째). dpkg 가 도는 중이라 apt·dpkg 는 부르지 않는다 (꾸러미는 부팅 10분 뒤 타이머가 지운다)
 set -u
 DRY=0
 FREE=0
@@ -24,9 +25,10 @@ export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
 running=$(uname -r)
 flavor=${running##*-}                                   # 6.12.118+deb13-amd64 → amd64
 
-# 설치된(ii) 커널 이미지 판 — 같은 종류(amd64 등)만, 새것부터
+# 설치된(ii) 커널 이미지 판 — 같은 종류(amd64 등)만, 새것부터. 서명 없는 꾸러미(linux-image-<판>-unsigned)도 같은 판으로 센다
 mapfile -t vers < <(dpkg-query -W -f='${Package} ${db:Status-Abbrev}\n' 'linux-image-[0-9]*' 2>/dev/null \
-    | awk -v f="-$flavor" '$2 ~ /^[ih]i/ && $1 ~ (f "$") { sub(/^linux-image-/, "", $1); print $1 }' \
+    | awk -v f="-$flavor" '$2 ~ /^[ih]i/ { sub(/-unsigned$/, "", $1); if ($1 ~ (f "$")) { sub(/^linux-image-/, "", $1); print $1 } }' \
+    | sort -u \
     | linux-version sort --reverse 2>/dev/null)
 [ "${#vers[@]}" -gt 0 ] || exit 0
 
@@ -38,7 +40,9 @@ fi
 drop=()
 for v in "${vers[@]}"; do
     case " ${keep[*]} " in *" $v "*) continue ;; esac
-    drop+=("linux-image-$v")
+    for p in "linux-image-$v" "linux-image-$v-unsigned"; do
+        dpkg-query -W -f='${db:Status-Abbrev}' "$p" 2>/dev/null | grep -q '^[ih]i' && drop+=("$p")
+    done
     if dpkg-query -W -f='${db:Status-Abbrev}' "linux-headers-$v" 2>/dev/null | grep -q '^[ih]i'; then
         drop+=("linux-headers-$v")
     fi
@@ -54,7 +58,7 @@ fi
 if [ "$FREE" = 1 ]; then
     for p in "${drop[@]}"; do
         case "$p" in
-            linux-image-*) rm -f "/boot/initrd.img-${p#linux-image-}" ;;
+            linux-image-*) v=${p#linux-image-}; rm -f "/boot/initrd.img-${v%-unsigned}" ;;
         esac
     done
     logger -t sekai-kernel-prune "/boot 자리: 부팅 이미지만 지움 — ${drop[*]} (남김: ${keep[*]})" 2>/dev/null || true
