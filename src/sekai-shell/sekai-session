@@ -126,6 +126,10 @@ run_labwc() {
     python3 -m sekaishell.labwcconf >/dev/null 2>&1
     conf=/usr/share/sekai/labwc
     [ -f "$HOME/.config/sekai/labwc/rc.xml" ] && conf="$HOME/.config/sekai/labwc"
+    # 모니터를 켤 때부터 저장된 설정으로 — 설정 앱이 로그인 화면용으로 게시하는 내 파일 그대로 (store.publish_display).
+    #   로그인 화면과 같은 모드라 넘어올 때도 안 꺼진다. 뺐다 꽂은 모니터도 WorldLink 가 이 파일로 켠다 (src/sekai-outputs.c)
+    outs="/var/lib/sekai/displays/$(id -un).conf"
+    if [ -O "$outs" ] && [ -f "$outs" ] && [ ! -L "$outs" ]; then export WORLDLINK_OUTPUTS="$outs"; else unset WORLDLINK_OUTPUTS; fi
     if [ -n "$WLR_DRM_DEVICES" ]; then WLR_DRM_DEVICES="$WLR_DRM_DEVICES" labwc -C "$conf"; else labwc -C "$conf"; fi
 }
 run_wl() {

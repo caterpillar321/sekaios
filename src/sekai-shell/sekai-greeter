@@ -32,7 +32,7 @@ from sekaishell.layer import GtkLayerShell  # noqa: E402  (X11 기본 화면 모
 from sekaishell import logo as sekai_logo          # noqa: E402
 from sekaishell.monitors import primary_gdk         # noqa: E402
 from sekaishell.greetd import Greetd, GreetdError   # noqa: E402
-from sekaishell import wallpaint                      # noqa: E402
+from sekaishell import bootsplash, wallpaint, layer as _layer   # noqa: E402
 
 DEMO = os.environ.get("SEKAI_GREETER_DEMO") == "1"
 WALLPAPER = "/usr/share/backgrounds/sekai/origami.png"
@@ -348,6 +348,7 @@ class Greeter(Gtk.Window):
         mon = primary_gdk()
         if mon is not None:
             GtkLayerShell.set_monitor(self, mon)
+        self.main_mon = mon
 
         self.bg = None
         try:
@@ -505,17 +506,78 @@ class Greeter(Gtk.Window):
         GLib.timeout_add_seconds(2, self._refresh_sessions)
 
     # ── 그리기 ──
+    # ── 다른 모니터 ──
+    #   예전엔 주 모니터에만 그려 옆 모니터는 까맸다 — 꺼진 것처럼 보였다 (메인 PC 2026-12-29). 배경 그림만 깐다.
+    #   모니터를 꽂거나 드라이버가 다시 잡으면(monitor-added) 새 모니터에도
+    def cover_others(self):
+        if not _layer.WAYLAND or self.main_mon is None or self.bg is None:
+            return
+        disp = Gdk.Display.get_default()
+        self.backs = {}
+
+        def add(_d, m):
+            if m is self.main_mon or m in self.backs:
+                return
+            b = Gtk.Window()
+            GtkLayerShell.init_for_window(b)
+            GtkLayerShell.set_namespace(b, "sekai-greeter-back")
+            GtkLayerShell.set_layer(b, GtkLayerShell.Layer.BACKGROUND)
+            for e in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM,
+                      GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT):
+                GtkLayerShell.set_anchor(b, e, True)
+            GtkLayerShell.set_exclusive_zone(b, -1)
+            GtkLayerShell.set_keyboard_mode(b, GtkLayerShell.KeyboardMode.NONE)
+            GtkLayerShell.set_monitor(b, m)
+            area = Gtk.DrawingArea()
+            area.connect("draw", self._draw_bg)
+            b.add(area)
+            self.backs[m] = b
+            b.show_all()
+
+        def drop(_d, m):
+            b = self.backs.pop(m, None)
+            if b is not None:
+                b.destroy()
+
+        for i in range(disp.get_n_monitors()):
+            add(disp, disp.get_monitor(i))
+        disp.connect("monitor-added", add)
+        disp.connect("monitor-removed", drop)
+
+        # 주 모니터가 빠졌다 돌아오면 로그인 칸도 그리로 — 빠진 동안엔 남은 모니터에 떠 있다 (sekaishell.layer)
+        def settle():
+            self._settle = 0
+            m = primary_gdk()
+            if m is None or m is self.main_mon:
+                return False
+            old, self.main_mon = self.main_mon, m
+            drop(disp, m)
+            self.hide()
+            GtkLayerShell.set_monitor(self, m)
+            self.show()
+            if any(disp.get_monitor(i) is old for i in range(disp.get_n_monitors())):
+                add(disp, old)
+            return False
+
+        def later(*_):
+            if getattr(self, "_settle", 0):
+                GLib.source_remove(self._settle)
+            self._settle = GLib.timeout_add(700, settle)
+
+        disp.connect("monitor-added", later)
+        disp.connect("monitor-removed", later)
+
     def _draw_bg(self, w, cr):
         a = w.get_allocation()
         # 화면을 꽉 채우게 (잘림 허용) — 크기마다 한 번만, 계단 없이 줄여 둔다 (sekaishell/wallpaint.py).
         #   예전엔 그릴 때마다 큰 그림을 8비트로 바로 줄여 어두운 그라데이션에 띠가 보였다
         sf = w.get_scale_factor()
         key = (a.width, a.height, sf)
-        if getattr(self, "_bg_key", None) != key:
-            self._bg_key = key
-            self._bg_surf = wallpaint.cover(self.bg, a.width * sf, a.height * sf)
-            self._bg_surf.set_device_scale(sf, sf)
-        cr.set_source_surface(self._bg_surf, 0, 0)
+        if getattr(w, "_bg_key", None) != key:             # 모니터마다 크기가 달라 그리는 칸에 둔다
+            w._bg_key = key
+            w._bg_surf = wallpaint.cover(self.bg, a.width * sf, a.height * sf)
+            w._bg_surf.set_device_scale(sf, sf)
+        cr.set_source_surface(w._bg_surf, 0, 0)
         cr.paint()
         # 글자가 잘 읽히게 전체를 살짝 어둡게 + 아래쪽을 더 어둡게
         import cairo
@@ -686,7 +748,9 @@ def main():
             st.set_property("gtk-icon-theme-name", "Papirus-Dark")
     w = Greeter()
     w.connect("destroy", Gtk.main_quit)
+    bootsplash.announce(w)
     w.show_all()
+    w.cover_others()
     w.pick(w.user)          # show_all 이 숨겨 둔 입력칸을 다시 보이게 하므로 상태를 한 번 더 맞춘다
     Gtk.main()
 

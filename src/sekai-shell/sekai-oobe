@@ -29,7 +29,7 @@ if os.path.isdir(os.path.join(HERE, "sekaishell")):
     sys.path.insert(0, HERE)
 from sekaishell.layer import GtkLayerShell  # noqa: E402  (X11 기본 화면 모드에선 흉내)
 from sekaishell import wizard as W  # noqa: E402
-from sekaishell import wallpaint  # noqa: E402
+from sekaishell import bootsplash, wallpaint  # noqa: E402
 
 DEMO = os.environ.get("SEKAI_OOBE_DEMO") == "1"
 # 시작 애니메이션 때 틀 소리 — 있을 때만 (개발 ISO 는 local/overlay-dev 로 넣을 수 있다. 공개 이미지엔 없다)
@@ -704,6 +704,7 @@ def main():
     W.load_css(OOBE_CSS)
     win = Oobe()
     win.connect("destroy", Gtk.main_quit)
+    bootsplash.announce(win)
     win.show_all()
     win.go_lang()
     Gtk.main()

@@ -131,6 +131,44 @@ def _output_args(value, outs):
     return cmd + ["--transform", tr]
 
 
+def _already(args, outs):
+    """wlr-randr 인자(--output 이름 …)가 모두 지금 상태와 같은가 — WorldLink 가 켤 때부터 저장된 설정으로 켜므로
+    (WORLDLINK_OUTPUTS) 로그인 때는 대개 같다. 같으면 보내지 않는다: 화면 설정을 다시 거는 것만으로 모니터가 깜박일 수 있다"""
+    by = {o.get("name"): o for o in outs}
+    o, i = None, 0
+    while i < len(args):
+        k = args[i]
+        v = args[i + 1] if i + 1 < len(args) else ""
+        i += 1 if k in ("--on", "--off") else 2
+        if k == "--output":
+            o = by.get(v)
+            if o is None:
+                return False
+        elif k in ("--on", "--off"):
+            if bool(o.get("enabled")) != (k == "--on"):
+                return False
+        elif k == "--mode":
+            cur = next((m for m in o.get("modes", []) if m.get("current")), None)
+            if not cur or v != f"{cur['width']}x{cur['height']}@{cur['refresh']:.3f}Hz":
+                return False
+        elif k == "--pos":
+            p = o.get("position") or {}
+            if v != f"{p.get('x')},{p.get('y')}":
+                return False
+        elif k == "--scale":
+            if abs(float(v) - float(o.get("scale") or 0)) > 0.005:      # 규약이 배율을 1/256 단위로 깎는다
+                return False
+        elif k == "--transform":
+            if v != (o.get("transform") or "normal"):
+                return False
+        elif k == "--adaptive-sync":
+            if (v == "enabled") != bool(o.get("adaptive_sync")):
+                return False
+        else:
+            return False
+    return True
+
+
 def _log(line):
     """화면 배치 적용 기록 — ~/.local/state/sekai/display.log (64KB 넘으면 새로). 로그인 때 배치가 어긋나면 이것으로 본다"""
     try:
@@ -187,6 +225,9 @@ def keyword_monitors(values):
         if not args:
             _log(f"적용할 출력 없음 (지금 출력: {[o.get('name') for o in outs]}) ← {values}")
             return False
+        if _already(args, outs):
+            _log(f"[{attempt + 1}] 이미 그 설정 — 보내지 않음 · {' '.join(args)}")
+            return True
         try:
             r = subprocess.run(["wlr-randr"] + args, capture_output=True, text=True, timeout=10)
             _log(f"[{attempt + 1}] 출력 {[o.get('name') for o in outs]} · {' '.join(args)} → {r.returncode}"

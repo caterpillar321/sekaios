@@ -86,7 +86,12 @@ def publish_modes(hmons=None):
     d = "/var/lib/sekai/displays"
     if not os.path.isdir(d) or not os.access(d, os.W_OK):
         return
-    hmons = hmons if hmons is not None else hypr_monitors()
+    if hmons is None:
+        # 부팅 옵션에는 모니터의 모드 그대로(1920x1080)를 적는다. hypr_monitors 는 labwc 에서 창 배치용으로 돌린 크기를
+        #   준다(세로 모니터면 1080x1920) — 그런 모드는 없어 커널이 버렸고, 그 모니터만 부팅 뒤 모드가 한 번 더 바뀌었다
+        #   (메인 PC 2026-12-29: "User-defined mode not supported: 1080x1920")
+        from . import wlrctl
+        hmons = wlrctl.monitors() if wlrctl.active() else hypr_monitors()
     lines = []
     for m in hmons:
         if m.get("disabled"):

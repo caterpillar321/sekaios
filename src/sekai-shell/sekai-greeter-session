@@ -33,6 +33,7 @@ DONE="${XDG_RUNTIME_DIR:-/tmp}/sekai-greeter.done"
 #   연결을 다시 알리면 콘솔이 화면을 다시 잡았다 (부팅 화면이 사라지고 모니터가 깜박였다).
 #   요청 길이 없으면 greetd.service 가 예전처럼 시작할 때 비켜세운다.
 release_splash() {
+    rm -f /run/sekai-greeter/shown 2>/dev/null       # 지난 로그인 화면의 "떴다" 표시 (sekaishell/bootsplash.py)
     req=/run/sekai-greeter/plymouth-deactivate
     [ -d /run/sekai-greeter ] && [ -w /run/sekai-greeter ] || return 0
     : > "$req" 2>/dev/null || return 0
@@ -136,6 +137,8 @@ if [ -n "$last" ] && text=$(read_owned "$disp" "$last"); then
     # labwc 는 같은 monitor 줄을 wlr-randr 로 (greeter-labwc/autostart → sekaishell.wlrctl)
     if [ "$COMPOSITOR" = labwc ] && [ "$CONF" = "${run:-}" ]; then
         export SEKAI_GREETER_MONITORS="$run"
+        # WorldLink 는 모니터를 켤 때부터 이 설정으로 (src/sekai-outputs.c) — 기본 모드로 켰다가 바꾸면 화면이 꺼졌다 켜진다
+        export WORLDLINK_OUTPUTS="$run"
     fi
     # 주 디스플레이 (사용자가 설정에서 고른 것) — 로그인 입력 칸을 거기에 (sekai-greeter)
     prim=$(printf '%s\n' "$text" | sed -n 's/^# primary = \([A-Za-z0-9._-]\{1,32\}\)$/\1/p' | head -1)

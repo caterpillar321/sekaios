@@ -32,6 +32,10 @@ if WAYLAND:
         win.hide()
         if getattr(win, "sekai_keep_shown", False):
             def revive():
+                disp = Gdk.Display.get_default()
+                if disp is not None and disp.get_n_monitors() == 0:
+                    return True                          # 모니터가 하나도 없다 — 돌아올 때까지 기다린다. 예전엔 한 번만 해 보고
+                                                         #   그만둬, 모두 빠졌다 돌아오면 로그인 칸이 영영 없었다 (VM 2026-12-29)
                 if not win.get_visible():
                     try:
                         _GLS.set_monitor(win, None)      # 빠진 모니터 대신 컴포지터가 고르게
