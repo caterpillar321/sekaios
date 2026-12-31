@@ -211,28 +211,49 @@ class Oobe(Gtk.Window):
             # 출력 음량은 건드리지 않는다 — 전에 낮으면 70% 로 올렸더니(5bb3985) 스피커 음량이 큰 PC 에서 처음부터 너무 컸다
         if self._gone:
             return                                  # 그새 첫 설정이 끝났다
-        for cmd in (["pw-play", path], ["paplay", path], ["aplay", "-q", path]):
+        # 배경 음악 — 설정하는 동안 되풀이한다. 끝낼 때 줄이는 음량(_stop_sound)을 소리 서버가 기억하지 않게 restore-props 를 끈다
+        for cmd in (["pw-play", "-P", "{ state.restore-props = false }", path], ["paplay", path], ["aplay", "-q", path]):
             if not shutil.which(cmd[0]):
                 continue
-            try:
-                self.sound = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-            except OSError as e:
-                print(f"sekai-oobe: {cmd[0]} 실행 실패: {e}", file=sys.stderr, flush=True)
-                continue
-            try:
-                rc = self.sound.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                return                              # 틀고 있다
-            if rc != 0:
-                print(f"sekai-oobe: {cmd[0]} 이(가) 곧바로 끝남 ({rc}): {(self.sound.stderr.read() or '').strip()[:300]}",
-                      file=sys.stderr, flush=True)
-                continue
-            return
+            while not self._gone:
+                t0 = time.monotonic()
+                try:
+                    self.sound = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+                except OSError as e:
+                    print(f"sekai-oobe: {cmd[0]} 실행 실패: {e}", file=sys.stderr, flush=True)
+                    break
+                if self._gone:
+                    self.sound.terminate()          # 띄우는 사이에 첫 설정이 끝났다
+                err = (self.sound.communicate()[1] or "").strip()
+                if self._gone:
+                    return
+                if self.sound.returncode != 0 or time.monotonic() - t0 < 2:
+                    print(f"sekai-oobe: {cmd[0]} 이(가) 끝남 ({self.sound.returncode}): {err[:300]}",
+                          file=sys.stderr, flush=True)
+                    break                           # 못 틀거나 아주 짧은 소리 — 되풀이하지 않고 다음 방법으로
+            if self._gone or (self.sound and self.sound.returncode == 0):
+                return
 
     def _stop_sound(self):
+        """소리를 0.8초에 걸쳐 줄이고 끝낸다 (pw-play 일 때. 다른 재생기는 바로)"""
+        import subprocess
+        if self._gone:
+            return
         self._gone = True
-        if self.sound and self.sound.poll() is None:
-            self.sound.terminate()
+        p = self.sound
+        if not p or p.poll() is not None:
+            return
+        if p.args[0] == "pw-play":
+            t0 = time.monotonic()
+            while (x := (time.monotonic() - t0) / 0.8) < 1 and p.poll() is None:
+                try:
+                    if subprocess.run(["wpctl", "set-volume", "-p", str(p.pid), f"{1 - x:.3f}"], timeout=0.5,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+                        break
+                except (OSError, subprocess.TimeoutExpired):
+                    break
+                time.sleep(0.03)
+        p.terminate()
 
     def _intro_done(self):
         """애니메이션이 끝났다 — 걷어 내고 카드를 서서히 (0.5초)"""
