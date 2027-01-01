@@ -9,9 +9,13 @@ S=/var/lib/sekai/nvidia-initrd; now="$(cat "$M") $(cat /sys/module/nvidia/versio
 [ "$(cat "$S" 2>/dev/null)" = "$now" ] && { echo "이미 다시 만든 적이 있는 카드입니다:$now"; exit 0; }
 echo "새 그래픽 카드:$(cat "$M") — 부팅 이미지를 다시 만듭니다"
 r=0
-for i in $(ls -t /boot/initrd.img-* 2>/dev/null | grep -v '\.\(new\|bak\|dpkg-bak\)$'); do
+# 지금 커널 것부터 — 도중에 꺼져도 다음 부팅에 쓸 것은 되어 있게
+cur=$(uname -r)
+for i in "/boot/initrd.img-$cur" /boot/initrd.img-*; do
     k=${i#/boot/initrd.img-}
-    [ -d "/lib/modules/$k" ] || continue
+    if [ ! -f "$i" ] || [ ! -d "/lib/modules/$k" ]; then continue; fi          # .new·.bak 같은 것은 모듈 폴더가 없어 걸러진다
+    [ "$k" = "$cur" ] && [ -n "${did:-}" ] && continue
+    [ "$k" = "$cur" ] && did=1
     update-initramfs -u -k "$k" || r=1
 done
 [ "$r" = 0 ] && rm -f "$M" && mkdir -p /var/lib/sekai && echo "$now" > "$S"
