@@ -9,7 +9,9 @@
 #   · nouveau 펌웨어(데비안 firmware-nvidia-gsp 의 gsp-535 등, 약 60MB) — MODULES=most 가 nouveau 를 따라 넣는다.
 #     NVIDIA 드라이버가 nouveau 를 막아 두었으면(blacklist) 쓰이지 않으니 뺀다.
 #   · NVIDIA 펌웨어는 꽂힌 카드 세대 것만 — 튜링(TU1xx)은 *_tu10x, 암페어 이후는 *_ga10x. 카드를 못 찾으면 다 둔다.
-#     카드를 바꿔 끼워 빠진 펌웨어가 필요해져도 부팅은 된다 (초기 로고만 펌웨어 화면, 드라이버는 본 시스템에서 올라온다).
+#     카드를 바꿔 끼워 빠진 펌웨어가 필요해지면 scripts/init-top/sekai-nvidia-fw 가 드라이버를 본 시스템으로 미룬다
+#     (그대로 부르면 실패한 채 굳어 새 카드를 못 쓴다). 그 부팅만 초기 로고가 펌웨어 화면이고, 이미지는 그 뒤 새로 만든다.
+#     시험용: SEKAI_NVIDIA_GEN=tu|ga update-initramfs -u → 그 세대 카드만 꽂힌 것처럼 만든다.
 PREREQ=""
 prereqs() { echo "$PREREQ"; }
 case "$1" in prereqs) prereqs; exit 0 ;; esac
@@ -56,6 +58,7 @@ for fw in "${DESTDIR}/usr/lib/firmware/nvidia" "${DESTDIR}/lib/firmware/nvidia";
         elif [ "$id" -ge $((0x1E00)) ]; then tu=1
         fi
     done
+    case "${SEKAI_NVIDIA_GEN:-}" in tu) seen=1 tu=1 ga=0 ;; ga) seen=1 tu=0 ga=1 ;; esac
     [ "$seen" = 1 ] || continue
     for f in "$fw"/[0-9]*.[0-9]*/*_tu10x.bin; do
         [ -e "$f" ] && [ "$tu" = 0 ] && rm -f -- "$f"

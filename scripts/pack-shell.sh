@@ -490,6 +490,8 @@ if [ "$1" = "configure" ]; then
     systemctl enable sekai-drives.service >/dev/null 2>&1 || true
     # 칩셋 슬롯 블랙웰 카드 — 커널 자동 재배치가 칩셋 USB 를 죽이면 다음 부팅부터 pci=realloc=off (sekai-pci)
     systemctl enable sekai-pci.service >/dev/null 2>&1 || true
+    # 그래픽 카드를 바꿔 끼운 부팅 뒤 부팅 이미지를 새 카드에 맞게 (평소엔 조건이 안 맞아 지나간다)
+    systemctl enable sekai-nvidia-initrd.service >/dev/null 2>&1 || true
     # DDR5 SPD 쪽 번호 — udev 가 빠뜨린 허브도 부팅 때 한 번 더 (sekai-spd-page0 prime-all)
     systemctl enable sekai-spd-prime.service >/dev/null 2>&1 || true
     # 플랫팩 앱용 NVIDIA GL 확장을 드라이버 버전에 맞춘다 (드라이버를 올리면 옛 확장만 남아 플랫팩 앱이 빈 창 — sekai-flatpak-gl)
@@ -591,7 +593,7 @@ if [ "$1" = "configure" ]; then
     #   테마는 initramfs 안에 복사되므로 파일만 바뀌어도 다시 만들어야 새 그림이 뜬다
     if command -v plymouth-set-default-theme >/dev/null; then
         # NVIDIA 를 부팅 초기에 올리는 훅(sekai-nvidia)도 해시에 넣는다 — 처음 받으면 initramfs 를 다시 만든다
-        sum=$(cat /usr/share/plymouth/themes/sekai/* /usr/share/initramfs-tools/hooks/sekai-nvidia 2>/dev/null | md5sum | cut -d" " -f1)
+        sum=$(cat /usr/share/plymouth/themes/sekai/* /usr/share/initramfs-tools/hooks/sekai-nvidia /usr/share/initramfs-tools/scripts/init-top/sekai-nvidia-fw 2>/dev/null | md5sum | cut -d" " -f1)
         stamp=/var/lib/sekai/plymouth-theme.md5
         if [ "$(plymouth-set-default-theme 2>/dev/null)" != sekai ] || [ "$(cat $stamp 2>/dev/null)" != "$sum" ]; then
             plymouth-set-default-theme sekai

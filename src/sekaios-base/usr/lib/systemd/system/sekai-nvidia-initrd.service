@@ -1,0 +1,14 @@
+[Unit]
+Description=SekaiOS 그래픽 카드를 바꾼 뒤 부팅 이미지 다시 만들기
+ConditionPathExists=/run/sekai-nvidia-deferred
+ConditionKernelCommandLine=!boot=live
+After=multi-user.target
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+ExecStart=/usr/libexec/sekai/sekai-nvidia-initrd
+
+[Install]
+WantedBy=graphical.target

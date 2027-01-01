@@ -1,0 +1,36 @@
+#!/bin/sh
+# SekaiOS — 그래픽 카드를 바꿔 끼운 첫 부팅: 이 부팅 이미지에 새 카드용 펌웨어가 없으면 NVIDIA 드라이버를 여기서 부르지 않는다.
+#   hooks/sekai-nvidia 가 만들 때 꽂혀 있던 카드 세대의 펌웨어만 넣기 때문. 없는 채로 부르면 드라이버가 "No firmware image found" 로
+#   실패한 뒤 본 시스템에서도 다시 해 보지 않아(GPU failed probe-time init) 새 카드를 끝까지 못 쓴다 (벤치 PC 2027-01-01, PRO 4000).
+#   미루면 본 시스템의 udev 가 디스크의 펌웨어로 올린다. /run/sekai-nvidia-deferred 를 보고 sekai-nvidia-initrd.service 가 이미지를 새로 만든다.
+#   udev 보다 먼저 돌아야 한다 (init-top 은 이름 순서: s < u).
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in prereqs) prereqs; exit 0 ;; esac
+
+FW=
+for d in /usr/lib/firmware/nvidia /lib/firmware/nvidia; do [ -d "$d" ] && FW=$d && break; done
+[ -n "$FW" ] || exit 0
+grep -q '^nvidia' /conf/modules 2>/dev/null || exit 0          # NVIDIA 드라이버를 넣지 않은 이미지 (nouveau 펌웨어만 있는 경우)
+set -- "$FW"/[0-9]*.[0-9]*/*_[tg][ua]10x.bin; [ -e "$1" ] || exit 0          # 세대별로 골라 넣은 펌웨어가 아예 없으면 우리가 고른 이미지가 아니다
+
+has() { for f in "$FW"/[0-9]*.[0-9]*/*_"$1".bin; do [ -e "$f" ] && return 0; done; return 1; }
+miss=
+for dev in /sys/bus/pci/devices/*; do
+    read -r v < "$dev/vendor" 2>/dev/null || continue
+    [ "$v" = 0x10de ] || continue
+    read -r c < "$dev/class"; case "$c" in 0x03*) ;; *) continue ;; esac
+    read -r id < "$dev/device"; n=$((id))
+    if [ "$n" -ge $((0x2200)) ]; then g=ga10x; elif [ "$n" -ge $((0x1E00)) ]; then g=tu10x; else continue; fi
+    has "$g" || miss="$miss $id($g)"
+done
+[ -n "$miss" ] || exit 0
+
+mkdir -p /etc/modprobe.d
+for m in nvidia nvidia_modeset nvidia_drm nvidia_uvm nvidia-current nvidia-current-modeset nvidia-current-drm; do
+    echo "blacklist $m"; echo "install $m false"
+done > /etc/modprobe.d/zz-sekai-nvidia-defer.conf          # 부팅 이미지 안의 /etc — 본 시스템에는 남지 않는다
+[ -f /conf/modules ] && sed -i '/^nvidia/d' /conf/modules
+echo "$miss" > /run/sekai-nvidia-deferred
+echo "<6>sekai: NVIDIA 드라이버를 본 시스템으로 미룸 — 부팅 이미지에 펌웨어 없음:$miss" > /dev/kmsg
+exit 0

@@ -1,0 +1,18 @@
+#!/bin/sh
+# SekaiOS — 그래픽 카드를 바꿔 끼운 뒤: 부팅 이미지를 지금 카드용 펌웨어로 다시 만든다 (init-top/sekai-nvidia-fw 가 미룬 부팅에서만).
+#   실패해도(자리 부족 등) 부팅은 계속 된다 — 그때마다 본 시스템에서 드라이버가 올라올 뿐이다.
+set -u
+M=/run/sekai-nvidia-deferred
+[ -e "$M" ] || exit 0
+# 같은 카드로 이미 다시 만들었는데 또 미뤄졌으면(디스크에도 그 펌웨어가 없음) 켤 때마다 되풀이하지 않는다
+S=/var/lib/sekai/nvidia-initrd; now="$(cat "$M") $(cat /sys/module/nvidia/version 2>/dev/null)"
+[ "$(cat "$S" 2>/dev/null)" = "$now" ] && { echo "이미 다시 만든 적이 있는 카드입니다:$now"; exit 0; }
+echo "새 그래픽 카드:$(cat "$M") — 부팅 이미지를 다시 만듭니다"
+r=0
+for i in $(ls -t /boot/initrd.img-* 2>/dev/null | grep -v '\.\(new\|bak\|dpkg-bak\)$'); do
+    k=${i#/boot/initrd.img-}
+    [ -d "/lib/modules/$k" ] || continue
+    update-initramfs -u -k "$k" || r=1
+done
+[ "$r" = 0 ] && rm -f "$M" && mkdir -p /var/lib/sekai && echo "$now" > "$S"
+exit "$r"
