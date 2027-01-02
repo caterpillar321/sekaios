@@ -1,0 +1,113 @@
+SceneFX: 스텐실 버퍼를 쓰는 판에만 붙인다 — nouveau(튜링)에서 하드웨어 커서를 그리자마자 합성기가 죽던 것
+
+모든 프레임버퍼에 스텐실을 붙였는데, 하드웨어 커서는 LINEAR 버퍼다. NVIDIA GPU 는 깊이/스텐실이 붙은 채로
+LINEAR(pitch) 색 버퍼에 그리는 것을 거부한다(3D class error, Xid 69) → nouveau 가 채널을 죽이고 labwc 가 시작하자마자 죽었다.
+GTX 1650 SUPER · 1660 SUPER(TU116, mesa 25.0.7, GSP 535) 에서 같은 값으로 재현, WLR_NO_HARDWARE_CURSORS=1 이면 멀쩡.
+스텐실을 쓰는 곳은 흐림의 ignore_transparent 하나뿐이라 그때 붙인다 (버퍼마다 쓰던 비디오 메모리도 줄어든다).
+
+diff -ruN a/include/render/fx_renderer/fx_renderer.h b/include/render/fx_renderer/fx_renderer.h
+--- a/include/render/fx_renderer/fx_renderer.h	2026-12-15 23:12:39.000000000 +0900
++++ b/include/render/fx_renderer/fx_renderer.h	2027-01-02 22:25:34.303678442 +0900
+@@ -30,6 +30,7 @@
+ void get_fx_shm_formats(const struct fx_renderer *renderer, struct wlr_drm_format_set *out);
+ 
+ GLuint fx_framebuffer_get_fbo(struct fx_framebuffer *buffer);
++bool fx_framebuffer_ensure_stencil(struct fx_framebuffer *buffer);
+ 
+ ///
+ /// fx_framebuffer
+diff -ruN a/render/fx_renderer/fx_framebuffer.c b/render/fx_renderer/fx_framebuffer.c
+--- a/render/fx_renderer/fx_framebuffer.c	2026-06-28 14:36:32.000000000 +0900
++++ b/render/fx_renderer/fx_framebuffer.c	2027-01-02 22:25:34.299678391 +0900
+@@ -44,14 +44,7 @@
+ 			GL_RENDERBUFFER, buffer->rbo);
+ 	GLenum fb_status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+ 
+-	// Init stencil buffer
+-	glGenRenderbuffers(1, &buffer->sb);
+-	glBindRenderbuffer(GL_RENDERBUFFER, buffer->sb);
+-	glRenderbufferStorage(GL_RENDERBUFFER, GL_STENCIL_INDEX8,
+-			buffer->buffer->width, buffer->buffer->height);
+-	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT,
+-			GL_RENDERBUFFER, buffer->sb);
+-	fb_status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
++	// sekai: no stencil buffer here, see fx_framebuffer_ensure_stencil()
+ 
+ 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+ 
+@@ -66,6 +59,44 @@
+ 	return buffer->fbo;
+ }
+ 
++/*
++ * sekai: attach a stencil buffer only to the buffers that really use one (blur that ignores transparent regions).
++ *
++ * Attaching it to every buffer also hit the hardware cursor, which is a LINEAR buffer: NVIDIA GPUs refuse to draw
++ * to a pitch-linear colour target while a depth/stencil target is bound (3D class error). With nouveau (nvc0) the
++ * kernel then kills the channel on the first cursor draw and the compositor dies right after start-up
++ * (GTX 1650 SUPER / 1660 SUPER, 2027-01-02). It also cost VRAM for every buffer.
++ */
++bool fx_framebuffer_ensure_stencil(struct fx_framebuffer *buffer) {
++	if (buffer->sb) {
++		return true;
++	}
++	GLuint fbo = fx_framebuffer_get_fbo(buffer);
++	if (!fbo) {
++		return false;
++	}
++
++	GLint prev = 0;
++	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev);
++	glGenRenderbuffers(1, &buffer->sb);
++	glBindRenderbuffer(GL_RENDERBUFFER, buffer->sb);
++	glRenderbufferStorage(GL_RENDERBUFFER, GL_STENCIL_INDEX8,
++			buffer->buffer->width, buffer->buffer->height);
++	glBindRenderbuffer(GL_RENDERBUFFER, 0);
++	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
++	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT,
++			GL_RENDERBUFFER, buffer->sb);
++	bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
++	if (!ok) {
++		wlr_log(WLR_ERROR, "Failed to attach a stencil buffer");
++		glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, 0);
++		glDeleteRenderbuffers(1, &buffer->sb);
++		buffer->sb = 0;
++	}
++	glBindFramebuffer(GL_FRAMEBUFFER, prev);
++	return ok;
++}
++
+ void fx_framebuffer_get_or_create_custom(struct fx_renderer *renderer,
+ 		struct wlr_allocator *allocator, int width, int height, bool has_alpha,
+ 		struct fx_framebuffer **fx_framebuffer, bool *failed) {
+diff -ruN a/render/fx_renderer/fx_pass.c b/render/fx_renderer/fx_pass.c
+--- a/render/fx_renderer/fx_pass.c	2026-12-15 23:12:39.000000000 +0900
++++ b/render/fx_renderer/fx_pass.c	2027-01-02 22:25:34.299678391 +0900
+@@ -1134,6 +1134,7 @@
+ 	push_fx_debug(renderer);
+ 
+ 	const bool has_strength = fx_options->blur_strength < 1.0;
++	bool use_stencil = false; // sekai
+ 	struct fx_framebuffer *buffer = pass->fx_offscreen_buffers->optimized_blur_buffer;
+ 	TRACY_ZONE_TEXT_f("Use Optimized Blur: %d", fx_options->use_optimized_blur);
+ 	TRACY_ZONE_TEXT_f("Optimized Blur Successfully Used: %d",
+@@ -1158,7 +1159,9 @@
+ 	struct fx_texture *blur_texture = fx_get_texture(wlr_texture);
+ 
+ 	// Get a stencil of the window ignoring transparent regions
+-	if (fx_options->ignore_transparent && fx_options->tex_options.base.texture) {
++	use_stencil = fx_options->ignore_transparent && fx_options->tex_options.base.texture
++		&& fx_framebuffer_ensure_stencil(pass->buffer);
++	if (use_stencil) {
+ 		stencil_mask_init();
+ 
+ 		struct fx_render_texture_options tex_options = fx_options->tex_options;
+@@ -1191,7 +1194,7 @@
+ 	wlr_texture_destroy(&blur_texture->wlr_texture);
+ 
+ 	// Finish stenciling
+-	if (fx_options->ignore_transparent && fx_options->tex_options.base.texture) {
++	if (use_stencil) {
+ 		stencil_mask_fini();
+ 	}
+ 
